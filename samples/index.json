@@ -1,0 +1,159 @@
+{
+  "publications": [
+    {
+      "id": "saltwater-towns",
+      "file": "saltwater-towns.pdf",
+      "title": "Saltwater Towns, Issue 7",
+      "publisher": "Low Water Press",
+      "category": "Travel",
+      "date": "2026-09-14",
+      "description": "A slow travel magazine about small harbours, cliff paths and the towns that keep their lights on through the off season.",
+      "cover": "saltwater-towns-cover.jpg",
+      "pages": 10,
+      "allowDownload": true,
+      "allowShare": true,
+      "credits": [
+        {
+          "name": "Hugh Whyte",
+          "profile": "https://unsplash.com/@opixels",
+          "page": "https://unsplash.com/photos/coastal-town-with-colorful-buildings-and-ocean-view-KIfVGXf6Kzc"
+        },
+        {
+          "name": "Luan Hobold",
+          "profile": "https://unsplash.com/@luanhobold",
+          "page": "https://unsplash.com/photos/coastal-town-with-lighthouse-on-a-hill-overlooking-ocean-rxBOqc-igFc"
+        },
+        {
+          "name": "Wietse Jongsma",
+          "profile": "https://unsplash.com/@wietsej",
+          "page": "https://unsplash.com/photos/fishing-village-with-boats-on-sandy-shore-and-rocky-shore-Gdz6bM7z8Ao"
+        },
+        {
+          "name": "Susan Flynn",
+          "profile": "https://unsplash.com/@misssusanflynn",
+          "page": "https://unsplash.com/photos/yellow-and-white-houses-near-body-of-water-during-daytime-cHOkA_U_CPM"
+        },
+        {
+          "name": "Benjamin Price",
+          "profile": "https://unsplash.com/@blprice",
+          "page": "https://unsplash.com/photos/a-group-of-houses-sitting-on-top-of-a-hill-next-to-a-body-of-water-74wSzN6Uues"
+        },
+        {
+          "name": "Mark Timberlake",
+          "profile": "https://unsplash.com/@mtimber71",
+          "page": "https://unsplash.com/photos/blue-and-white-boat-on-sea-during-daytime-dmltGZUXO-Y"
+        },
+        {
+          "name": "Arvid Høidahl",
+          "profile": "https://unsplash.com/@arvidh",
+          "page": "https://unsplash.com/photos/white-and-brown-houses-on-green-grass-field-near-lake-and-mountains-during-daytime-V7S6lw0f03A"
+        },
+        {
+          "name": "moreau tokyo",
+          "profile": "https://unsplash.com/@moreau_tokyo",
+          "page": "https://unsplash.com/photos/white-and-blue-boat-on-dock-during-daytime-8xjIJk7SbsA"
+        }
+      ]
+    },
+    {
+      "id": "weeknight-table",
+      "file": "weeknight-table.pdf",
+      "title": "Weeknight Table, Vol. 3",
+      "publisher": "Small Pan Kitchen",
+      "category": "Food",
+      "date": "2026-10-02",
+      "description": "A pocket zine of six dinners that take under forty minutes, use one or two pans and taste like you tried harder than you did.",
+      "cover": "weeknight-table-cover.jpg",
+      "pages": 10,
+      "allowDownload": true,
+      "allowShare": true,
+      "credits": [
+        {
+          "name": "Kevin McCutcheon",
+          "profile": "https://unsplash.com/@kevinmccutcheon",
+          "page": "https://unsplash.com/photos/APDMfLHZiRA"
+        },
+        {
+          "name": "Jason Briscoe",
+          "profile": "https://unsplash.com/@jsnbrsc",
+          "page": "https://unsplash.com/photos/GrdJp16CPk8"
+        },
+        {
+          "name": "Katie Smith",
+          "profile": "https://unsplash.com/@kate5oh3",
+          "page": "https://unsplash.com/photos/uQs1802D0CQ"
+        },
+        {
+          "name": "Alyson McPhee",
+          "profile": "https://unsplash.com/@alyson_jane",
+          "page": "https://unsplash.com/photos/yWG-ndhxvqY"
+        },
+        {
+          "name": "Gaelle Marcel",
+          "profile": "https://unsplash.com/@gaellemarcel",
+          "page": "https://unsplash.com/photos/GaLWM8dX73U"
+        },
+        {
+          "name": "Jimmy Dean",
+          "profile": "https://unsplash.com/@jimmydean",
+          "page": "https://unsplash.com/photos/my1mDMraGf0"
+        },
+        {
+          "name": "Soroush Karimi",
+          "profile": "https://unsplash.com/@soroushkarimi",
+          "page": "https://unsplash.com/photos/Mx5kwvzeGC0"
+        }
+      ]
+    },
+    {
+      "id": "low-tide-pottery",
+      "file": "low-tide-pottery.pdf",
+      "title": "Low Tide Pottery, Autumn Catalogue",
+      "publisher": "Low Tide Pottery",
+      "category": "Catalogue",
+      "date": "2026-11-03",
+      "description": "Hand-thrown mugs, cups and tableware from a two-person studio. Glazes, sizes, care notes and prices for the autumn collection.",
+      "cover": "low-tide-pottery-cover.jpg",
+      "pages": 10,
+      "allowDownload": true,
+      "allowShare": true,
+      "credits": [
+        {
+          "name": "Mediamodifier",
+          "profile": "https://unsplash.com/@mediamodifier",
+          "page": "https://unsplash.com/photos/white-ceramic-mug-on-white-table-he_xuL-CyyI"
+        },
+        {
+          "name": "Aleksandra Dementeva",
+          "profile": "https://unsplash.com/@alexphotogram",
+          "page": "https://unsplash.com/photos/three-decorative-mugs-sit-on-a-wooden-shelf-k3n-fZb4TH0"
+        },
+        {
+          "name": "Samantha Ram",
+          "profile": "https://unsplash.com/@samantharam",
+          "page": "https://unsplash.com/photos/white-ceramic-mug-Ha5_JcYArf0"
+        },
+        {
+          "name": "Adam Rasheed",
+          "profile": "https://unsplash.com/@adamrasheed",
+          "page": "https://unsplash.com/photos/a-speckled-green-ceramic-cup-on-a-wooden-table-BGEqCc-bQHg"
+        },
+        {
+          "name": "Nong",
+          "profile": "https://unsplash.com/@californong",
+          "page": "https://unsplash.com/photos/white-and-beige-ceramic-mug-on-black-surface-2dDJdOlA3CY"
+        },
+        {
+          "name": "Shuang Yin",
+          "profile": "https://unsplash.com/@ysciaiwushuang_1989",
+          "page": "https://unsplash.com/photos/three-colorful-mugs-with-gold-handles-on-a-white-surface-3JjcN7zm1xg"
+        },
+        {
+          "name": "Sebastian Schuster",
+          "profile": "https://unsplash.com/@sschusterphotoart",
+          "page": "https://unsplash.com/photos/sunlight-illuminates-a-white-mug-on-a-wooden-table-Pa6FKpPJOGw"
+        }
+      ]
+    }
+  ]
+}

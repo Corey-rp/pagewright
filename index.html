@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pagewright: PDFs that turn their own pages</title>
+  <meta name="description" content="Pagewright turns any PDF into a page-turning flipbook you can share, embed and read like print. Free, static and private: your files stay in your browser.">
+  <meta name="theme-color" content="#F5F1E8">
+  <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="modulepreload" href="js/app.js">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="site-header__inner">
+      <a class="wordmark" href="#/" aria-label="Pagewright home">Pagewright</a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="#/explore" data-nav="explore">Explore</a>
+        <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish a PDF</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <noscript><p class="wrap notice">Pagewright needs JavaScript to open and flip publications.</p></noscript>
+  </main>
+
+  <footer class="site-footer" id="site-footer">
+    <div class="site-footer__inner">
+      <div class="site-footer__brand">
+        <p class="wordmark wordmark--footer">Pagewright</p>
+        <p>An open, static flipbook publisher. PDFs you upload are rendered and stored in your own browser; nothing is sent to a server.</p>
+      </div>
+      <nav class="site-footer__nav" aria-label="Footer">
+        <h2 class="footer-heading">Read</h2>
+        <ul>
+          <li><a href="#/explore">Explore the shelf</a></li>
+          <li><a href="#/upload">Publish a PDF</a></li>
+        </ul>
+      </nav>
+      <div class="site-footer__credits">
+        <h2 class="footer-heading">Photography</h2>
+        <ul>
+          <li><a href="https://unsplash.com/photos/top-view-of-opened-magazine-near-up-of-coffee-VFs2fZEVkXo" rel="noopener">Magazine and coffee</a> by <a href="https://unsplash.com/@freestocks" rel="noopener">freestocks</a></li>
+          <li><a href="https://unsplash.com/photos/open-magazine-with-colorful-illustrations-on-table-acI9QaH9yZE" rel="noopener">Open magazine on a table</a> by <a href="https://unsplash.com/@esraafsar" rel="noopener">Esra Afşar</a></li>
+          <li><a href="https://unsplash.com/photos/open-book-with-images-resting-on-a-chair-e2rq-DTNW-M" rel="noopener">Open book on a chair</a> by <a href="https://unsplash.com/@_katishna_" rel="noopener">Katya Azimova</a></li>
+        </ul>
+        <p class="footer-small">All via Unsplash. Photographers for the sample publications are credited on each publication page.</p>
+      </div>
+      <p class="site-footer__legal">Page turning by <a href="https://github.com/Nodlik/StPageFlip" rel="noopener">StPageFlip</a> (MIT). PDF rendering by <a href="https://mozilla.github.io/pdf.js/" rel="noopener">PDF.js</a> (Apache 2.0).</p>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

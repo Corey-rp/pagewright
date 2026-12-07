@@ -1,0 +1,16 @@
+{
+  "name": "pagewright-tools",
+  "private": true,
+  "type": "module",
+  "description": "Offline helpers that build the bundled sample publications. Not needed to run the site.",
+  "scripts": {
+    "photos": "node fetch-photos.mjs",
+    "samples": "node build-samples.mjs",
+    "check": "node check-samples.mjs"
+  },
+  "devDependencies": {
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "sharp": "^0.34.0"
+  }
+}

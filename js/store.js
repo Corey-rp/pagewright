@@ -1,0 +1,168 @@
+// Publication storage: bundled samples (samples/index.json) + local uploads (IndexedDB).
+// IndexedDB layout (db "pagewright", v1):
+//   pubs   { id, title, description, category, publisher, date, pages, allowDownload, allowShare,
+//            fileName, fileSize, pageWidth, pageHeight, cover: Blob, createdAt }
+//   files  key id -> PDF Blob
+//   thumbs key id -> Blob[] (one small JPEG per page)
+
+const DB_NAME = 'pagewright';
+const DB_VERSION = 1;
+let dbPromise;
+
+function openDb() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('IndexedDB is not available in this browser.'));
+  dbPromise ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('pubs')) db.createObjectStore('pubs', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
+      if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+function tx(stores, mode, fn) {
+  return openDb().then((db) => new Promise((resolve, reject) => {
+    const t = db.transaction(stores, mode);
+    let result;
+    Promise.resolve(fn(t)).then((r) => { result = r; });
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error('Storage transaction aborted (the browser may be out of space).'));
+  }));
+}
+
+const reqP = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+
+// ---------- samples ----------
+let samplesPromise;
+export function getSamples() {
+  samplesPromise ??= fetch('samples/index.json')
+    .then((r) => (r.ok ? r.json() : { publications: [] }))
+    .then((json) => json.publications.map((p) => ({
+      ...p,
+      source: 'sample',
+      coverUrl: `samples/${p.cover}`,
+      fileUrl: `samples/${p.file}`,
+    })))
+    .catch(() => []);
+  return samplesPromise;
+}
+
+// ---------- local uploads ----------
+const coverUrls = new Map();
+function withCoverUrl(p) {
+  if (!coverUrls.has(p.id) && p.cover) coverUrls.set(p.id, URL.createObjectURL(p.cover));
+  return { ...p, source: 'local', coverUrl: coverUrls.get(p.id) || '' };
+}
+
+export async function getLocalPubs() {
+  try {
+    const all = await tx(['pubs'], 'readonly', (t) => reqP(t.objectStore('pubs').getAll()));
+    return all.sort((a, b) => b.createdAt - a.createdAt).map(withCoverUrl);
+  } catch {
+    return [];
+  }
+}
+
+export async function getAllPubs() {
+  const [local, samples] = await Promise.all([getLocalPubs(), getSamples()]);
+  return [...local, ...samples];
+}
+
+export async function getPub(id) {
+  const samples = await getSamples();
+  const s = samples.find((p) => p.id === id);
+  if (s) return s;
+  try {
+    const p = await tx(['pubs'], 'readonly', (t) => reqP(t.objectStore('pubs').get(id)));
+    return p ? withCoverUrl(p) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePub(meta, pdfBlob, coverBlob, thumbBlobs) {
+  const record = { ...meta, cover: coverBlob, createdAt: Date.now() };
+  await tx(['pubs', 'files', 'thumbs'], 'readwrite', (t) => {
+    t.objectStore('pubs').put(record);
+    t.objectStore('files').put(pdfBlob, meta.id);
+    t.objectStore('thumbs').put(thumbBlobs, meta.id);
+  });
+  return record;
+}
+
+export async function deletePub(id) {
+  await tx(['pubs', 'files', 'thumbs'], 'readwrite', (t) => {
+    t.objectStore('pubs').delete(id);
+    t.objectStore('files').delete(id);
+    t.objectStore('thumbs').delete(id);
+  });
+  if (coverUrls.has(id)) { URL.revokeObjectURL(coverUrls.get(id)); coverUrls.delete(id); }
+  const views = readViews();
+  delete views[id];
+  localStorage.setItem(VIEWS_KEY, JSON.stringify(views));
+}
+
+export async function getPdfBlob(id) {
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
+}
+
+export async function getThumbs(pub) {
+  if (pub.source !== 'local') return null;
+  try {
+    return (await tx(['thumbs'], 'readonly', (t) => reqP(t.objectStore('thumbs').get(pub.id)))) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Source object for pdf.js getDocument(). */
+export async function getPdfSource(pub) {
+  if (pub.source === 'sample') return { url: pub.fileUrl };
+  const blob = await getPdfBlob(pub.id);
+  if (!blob) throw new Error('The PDF for this publication is missing from browser storage.');
+  return { data: new Uint8Array(await blob.arrayBuffer()) };
+}
+
+/** Returns { href, filename, revoke } for a download link. */
+export async function getDownload(pub) {
+  const filename = pub.fileName || pub.file || `${pub.id}.pdf`;
+  if (pub.source === 'sample') return { href: pub.fileUrl, filename, revoke() {} };
+  const blob = await getPdfBlob(pub.id);
+  const href = URL.createObjectURL(blob);
+  return { href, filename, revoke: () => URL.revokeObjectURL(href) };
+}
+
+export async function triggerDownload(pub) {
+  const d = await getDownload(pub);
+  const a = document.createElement('a');
+  a.href = d.href;
+  a.download = d.filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => d.revoke(), 4000);
+}
+
+// ---------- local view counts ----------
+const VIEWS_KEY = 'pw:views';
+function readViews() {
+  try { return JSON.parse(localStorage.getItem(VIEWS_KEY)) || {}; } catch { return {}; }
+}
+export const getViews = (id) => readViews()[id] || 0;
+export function addView(id) {
+  const v = readViews();
+  v[id] = (v[id] || 0) + 1;
+  try { localStorage.setItem(VIEWS_KEY, JSON.stringify(v)); } catch { /* storage full or blocked */ }
+  return v[id];
+}
+
+export const CATEGORIES = ['Magazine', 'Travel', 'Food', 'Catalogue', 'Art & Design', 'Education', 'Business', 'Other'];
