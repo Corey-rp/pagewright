@@ -3,18 +3,28 @@
 //   format 'media' (new uploads, cloud): each page is an image or a video
 // Video pages show a poster and play button, play inline with controls, pause when their page
 // turns away, and keep pointer events from reaching page-flip so the controls never turn a page.
+// Two reading modes (remembered in localStorage): 'horizontal' (the page-flip book) and
+// 'vertical' (pages stacked in a scrolling column, lazy-loaded with IntersectionObserver).
+// Deep zoom: above 150% the visible pages swap to their full-resolution originals (image file,
+// or the page rendered from the source PDF) and release them when zooming out or moving away.
 import { PageFlip } from '../vendor/page-flip/page-flip.module.js';
 import { openPdf, renderPage, getOutline, canvasToBlob } from './pdf.js';
 import { icon, esc, siteBase, prefersReducedMotion, $, $$ } from './ui.js';
 import { isSoundOn, setSound, whoosh } from './sound.js';
 import { openShareDialog } from './share.js';
-import { addView, getThumbs, getPdfSource, getPages, triggerDownload, canDownload } from './data.js';
+import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from './data.js';
+import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
 const MIN_PAGE_W = 240; // the book shows single pages when it is narrower than 2x this
 const MAX_RENDER_PX = 2600; // cap per-page bitmap width to keep memory bounded
+const DEEP_ZOOM = 1.5; // above this zoom, pages swap to their originals
+const DEEP_MAX_EDGE = 4096; // long-edge cap for deep-zoom renders
 const THUMB_PX = 200;
+const MODE_KEY = 'pw:readMode';
+const V_GAP = 24; // px between pages in vertical mode
+const readMode = () => { try { return localStorage.getItem(MODE_KEY) === 'vertical' ? 'vertical' : 'horizontal'; } catch { return 'horizontal'; } };
 
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
@@ -37,12 +47,19 @@ export class Reader {
     this.thumbQueue = [];
     this.thumbBusy = false;
     this.soundOn = isSoundOn();
+    this.mode = readMode();
+    this.vRendered = []; // vertical mode: rendered bitmap width per page (pdf format)
+    this.vJobs = new Map();
+    this.deep = new Map(); // page index -> { el, job } for deep-zoom originals
+    this.origPdfs = new Map(); // original PDF url -> Promise<{ pdf, task }>
     this.destroyed = false;
     this.listeners = [];
   }
 
   // ---------------------------------------------------------------- lifecycle
   async init() {
+    if (this.pub.source === 'cloud') this.user = await getUser().catch(() => null);
+    if (this.destroyed) return;
     this.renderShell();
     this.bindUi();
     try {
@@ -79,8 +96,7 @@ export class Reader {
       this.els.slider.max = String(this.n);
       this.els.slider.disabled = false;
       this.buildPages();
-      this.layout();
-      this.createFlip();
+      this.setMode(this.mode, true);
       this.status(null);
       addView(this.pub).catch(() => {});
       if (this.pdf) getOutline(this.pdf).then((items) => !this.destroyed && this.setupToc(items));
@@ -99,6 +115,9 @@ export class Reader {
     for (const job of this.jobs.values()) job.cancel();
     this.jobs.clear();
     this.thumbObserver?.disconnect();
+    this.vObserver?.disconnect();
+    this.vEls?.forEach((_, i) => this.unloadV(i));
+    this.releaseDeep();
     try { this.flip?.destroy(); } catch { /* already detached */ }
     if (this.ownThumbUrls) this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
     this.pageEls?.forEach((_, i) => this.releaseVideo(i));
@@ -118,7 +137,8 @@ export class Reader {
     const p = this.pub;
     const docUrl = `${siteBase()}#/doc/${p.id}`;
     const canShare = p.allowShare !== false;
-    const allowDownload = canDownload(p);
+    const allowDownload = canDownload(p, this.user);
+    const vertical = this.mode === 'vertical';
     const btn = (name, label, ico, extra = '', cls = '') => `<button class="icon-btn ${cls}" type="button" data-act="${name}" aria-label="${label}" title="${label}" ${extra}>${icon(ico)}</button>`;
     this.host.innerHTML = `
     <div class="reader ${this.embed ? 'reader--embed' : ''}" tabindex="-1" role="region" aria-label="Reader: ${esc(p.title)}">
@@ -131,7 +151,8 @@ export class Reader {
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
           ${btn('thumbs', 'Page overview', 'grid', 'aria-expanded="false"')}
           ${canShare ? btn('share', 'Share', 'share') : ''}
-          ${allowDownload ? btn('download', p.format === 'pdf' ? 'Download PDF' : 'Download original', 'download') : ''}
+          ${btn('mode', 'Vertical scrolling', 'rows', `aria-pressed="${vertical}"`)}
+          ${allowDownload ? btn('download', 'Download', 'download') : ''}
           ${this.embed ? '' : btn('sound', 'Page-turn sound', this.soundOn ? 'sound-on' : 'sound-off', `aria-pressed="${this.soundOn}"`, 'hide-sm')}
           ${fsEnabled() ? btn('fullscreen', 'Enter full screen', 'expand') : ''}
         </div>
@@ -143,6 +164,7 @@ export class Reader {
           <div class="pan-shield" hidden aria-hidden="true"></div>
         </div>
         <button class="edge" type="button" data-act="next" aria-label="Next page">${icon('chevron-right')}</button>
+        <div class="vscroll" hidden><div class="vcol"></div></div>
         <p class="reader-status" role="status" aria-live="polite"></p>
       </div>
       <footer class="reader-bar reader-bottom">
@@ -173,6 +195,8 @@ export class Reader {
       viewport: $('.book-viewport', this.root),
       zoomLayer: $('.zoom-layer', this.root),
       book: $('.book', this.root),
+      vscroll: $('.vscroll', this.root),
+      vcol: $('.vcol', this.root),
       shield: $('.pan-shield', this.root),
       status: $('.reader-status', this.root),
       slider: $('.slider', this.root),
@@ -238,15 +262,14 @@ export class Reader {
     for (const type of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click', 'dblclick']) {
       box.addEventListener(type, (e) => {
         e.stopPropagation();
-        if (type === 'click' && e.target.closest('.pw-play')) this.playVideo(i);
+        if (type === 'click' && e.target.closest('.pw-play')) this.playVideo(i, box);
       }, { passive: true });
     }
     return box;
   }
 
-  attachVideo(i) {
+  attachVideo(i, box = $('.pw-media', this.pageEls[i])) {
     const m = this.media[i];
-    const box = $('.pw-media', this.pageEls[i]);
     if (!box || $('video', box)) return $('video', box);
     const v = document.createElement('video');
     v.className = 'pw-video';
@@ -268,8 +291,8 @@ export class Reader {
     return v;
   }
 
-  playVideo(i) {
-    const v = this.attachVideo(i);
+  playVideo(i, box) {
+    const v = this.attachVideo(i, box);
     if (!v) return;
     v.controls = true;
     v.closest('.pw-media').classList.add('is-started');
@@ -277,8 +300,7 @@ export class Reader {
     v.focus({ preventScroll: true });
   }
 
-  releaseVideo(i) {
-    const box = this.pageEls?.[i] && $('.pw-media', this.pageEls[i]);
+  releaseVideo(i, box = this.pageEls?.[i] && $('.pw-media', this.pageEls[i])) {
     const v = box && $('video', box);
     if (!v) return;
     v.pause();
@@ -317,13 +339,14 @@ export class Reader {
       flippingTime: reduce ? 220 : 760,
       showPageCorners: !reduce,
       swipeDistance: 30,
-      startPage: Math.min(Math.max(0, this.startPage), this.n - 1),
+      startPage: Math.min(Math.max(0, this.current), this.n - 1),
       startZIndex: 1,
     });
     this.flip.loadFromHTML(this.pageEls);
     this.applyBookWidth();
-    this.flip.on('flip', (e) => this.onPage(e.data));
-    this.flip.on('changeOrientation', () => this.onPage(this.flip.getCurrentPageIndex()));
+    // page-flip keeps listening to window resizes while vertical mode hides it: ignore those.
+    this.flip.on('flip', (e) => { if (this.mode === 'horizontal') this.onPage(e.data); });
+    this.flip.on('changeOrientation', () => { if (this.mode === 'horizontal') this.onPage(this.flip.getCurrentPageIndex()); });
     this.flip.on('changeState', (e) => {
       if (e.data === 'flipping' && this.flipState !== 'flipping' && this.soundOn) whoosh();
       if (e.data === 'flipping' || e.data === 'user_fold') this.pauseHiddenVideos(-1, -1);
@@ -363,7 +386,7 @@ export class Reader {
   }
 
   spread(idx) {
-    if (!this.landscape) return [idx, null];
+    if (this.mode === 'vertical' || !this.landscape) return [idx, null];
     if (idx === 0) return [0, null];
     const left = idx % 2 ? idx : idx - 1;
     return [left, left + 1 < this.n ? left + 1 : null];
@@ -381,14 +404,14 @@ export class Reader {
     $$('[data-act="prev"], [data-act="first"]', this.root).forEach((el) => { el.disabled = atStart; });
     $$('[data-act="next"], [data-act="last"]', this.root).forEach((el) => { el.disabled = atEnd; });
     // Centre a lone cover (right half) or lone back page (left half) in landscape.
-    this.shift = this.landscape && b === null ? (a === 0 ? -this.bookW / 4 : this.bookW / 4) : 0;
-    this.applyTransform();
+    this.shift = this.mode === 'horizontal' && this.landscape && b === null ? (a === 0 ? -this.bookW / 4 : this.bookW / 4) : 0;
+    if (this.mode === 'horizontal') this.applyTransform();
     $$('.thumb', this.els.thumbsPanel).forEach((t) => {
       const i = Number(t.dataset.page);
       t.setAttribute('aria-current', String(i === a || i === b));
     });
     if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${a + 1}`);
-    this.pauseHiddenVideos(a, b);
+    if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
     this.schedule();
   }
 
@@ -398,14 +421,21 @@ export class Reader {
     this.schedTimer = setTimeout(() => this.renderVisible(), 40);
   }
 
+  /** Widest bitmap worth rendering for a page: 2600px normally, up to a 4096px long edge when deep-zoomed. */
+  capPx(aspect = this.aspect) {
+    return this.zoom > DEEP_ZOOM ? Math.round(DEEP_MAX_EDGE * Math.min(1, aspect)) : MAX_RENDER_PX;
+  }
+
   targetPx() {
     const pageW = this.landscape ? this.bookW / 2 : this.bookW;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    return Math.min(MAX_RENDER_PX, Math.ceil(pageW * dpr * this.zoom));
+    return Math.min(this.capPx(), Math.ceil(pageW * dpr * this.zoom));
   }
 
   renderVisible() {
-    if (this.media && !this.destroyed) { this.renderMedia(); return; }
+    if (this.destroyed) return;
+    if (this.mode === 'vertical') { this.updateVertical(); this.updateDeep(); return; }
+    if (this.media) { this.renderMedia(); this.updateDeep(); return; }
     if (!this.pdf || this.destroyed) return;
     const [a, b] = this.spread(this.current);
     const last = b ?? a;
@@ -489,13 +519,17 @@ export class Reader {
   // ---------------------------------------------------------------- zoom and pan
   setZoom(z) {
     this.zoom = Math.min(3, Math.max(1, z));
-    if (this.zoom === 1) { this.panX = 0; this.panY = 0; }
-    this.clampPan();
-    this.els.shield.hidden = this.zoom === 1;
     this.els.zoomLevel.textContent = `${Math.round(this.zoom * 100)}%`;
     $('[data-act="zoom-out"]', this.root).disabled = this.zoom <= 1;
     $('[data-act="zoom-in"]', this.root).disabled = this.zoom >= 3;
-    this.applyTransform();
+    if (this.mode === 'vertical') {
+      this.applyColumnWidth(true);
+    } else {
+      if (this.zoom === 1) { this.panX = 0; this.panY = 0; }
+      this.clampPan();
+      this.els.shield.hidden = this.zoom === 1;
+      this.applyTransform();
+    }
     this.schedule();
   }
 
@@ -593,8 +627,9 @@ export class Reader {
   }
 
   goTo(i, animate = false) {
-    if (!this.flip) return;
     const idx = Math.min(this.n - 1, Math.max(0, i));
+    if (this.mode === 'vertical') { this.scrollToPage(idx, animate); return; }
+    if (!this.flip) return;
     if (animate) this.flip.flip(idx);
     else this.flip.turnToPage(idx);
   }
@@ -619,8 +654,9 @@ export class Reader {
       const b = e.target.closest('[data-act]');
       if (!b || b.disabled) return;
       switch (b.dataset.act) {
-        case 'prev': this.flip?.flipPrev(); break;
-        case 'next': this.flip?.flipNext(); break;
+        case 'prev': this.prev(); break;
+        case 'next': this.next(); break;
+        case 'mode': this.setMode(this.mode === 'vertical' ? 'horizontal' : 'vertical'); break;
         case 'first': this.goTo(0); break;
         case 'last': this.goTo(this.n - 1); break;
         case 'zoom-in': this.zoomStep(1); break;
@@ -629,7 +665,7 @@ export class Reader {
         case 'toc': this.togglePanel('toc'); break;
         case 'close-panel': this.closePanels(); break;
         case 'share': openShareDialog(this.pub, this.root); break;
-        case 'download': triggerDownload(this.pub); break;
+        case 'download': openDownloadDialog(this.pub, this.root, this.user); break;
         case 'fullscreen': this.toggleFullscreen(); break;
         case 'sound':
           this.soundOn = !this.soundOn;
@@ -651,8 +687,10 @@ export class Reader {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, [contenteditable="true"]')) return;
       switch (e.key) {
-        case 'ArrowLeft': case 'PageUp': this.flip?.flipPrev(); break;
-        case 'ArrowRight': case 'PageDown': this.flip?.flipNext(); break;
+        case 'ArrowLeft': case 'PageUp': this.prev(); break;
+        case 'ArrowRight': case 'PageDown': this.next(); break;
+        case 'ArrowUp': if (this.mode !== 'vertical') return; this.prev(); break;
+        case 'ArrowDown': if (this.mode !== 'vertical') return; this.next(); break;
         case 'Home': this.goTo(0); break;
         case 'End': this.goTo(this.n - 1); break;
         case '+': case '=': this.zoomStep(1); break;
@@ -672,6 +710,7 @@ export class Reader {
     // Resize before page-flip's own handler (registered later) so it measures the new width.
     let rafId;
     this.on(window, 'resize', () => {
+      if (this.mode === 'vertical') { this.applyColumnWidth(true); return; }
       if (!this.flip) return;
       this.layout();
       this.clampPan();
@@ -725,5 +764,286 @@ export class Reader {
         this.wheelT = setTimeout(() => this.els.zoomLayer.classList.remove('is-panning'), 120);
       }
     }, { passive: false });
+
+    // Vertical mode: the counter and slider follow the scroll position; Ctrl+wheel zooms.
+    let scrollRaf = 0;
+    this.on(this.els.vscroll, 'scroll', () => {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = requestAnimationFrame(() => {
+        if (this.mode !== 'vertical' || !this.vEls) return;
+        const i = this.pageAtCentre();
+        if (i !== this.current) this.onPage(i);
+      });
+    }, { passive: true });
+    this.on(this.els.vscroll, 'wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      this.zoomStep(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+
+  prev() {
+    if (this.mode === 'vertical') this.goTo(this.current - 1, true);
+    else this.flip?.flipPrev();
+  }
+
+  next() {
+    if (this.mode === 'vertical') this.goTo(this.current + 1, true);
+    else this.flip?.flipNext();
+  }
+
+  // ---------------------------------------------------------------- reading mode
+  setMode(mode, initial = false) {
+    const cur = initial ? Math.min(Math.max(0, this.startPage), this.n - 1) : this.current;
+    this.mode = mode;
+    if (!initial) { try { localStorage.setItem(MODE_KEY, mode); } catch { /* storage blocked */ } }
+    const vertical = mode === 'vertical';
+    this.root.classList.toggle('reader--vertical', vertical);
+    const b = $('[data-act="mode"]', this.root);
+    b.setAttribute('aria-pressed', String(vertical));
+    b.title = vertical ? 'Vertical scrolling is on: switch back to the page-flip book' : 'Switch to vertical scrolling';
+    this.releaseDeep();
+    this.current = cur;
+    if (vertical) {
+      this.pageEls.forEach((_, i) => this.releaseVideo(i));
+      this.els.shield.hidden = true;
+      if (!this.vEls) this.buildVertical();
+      this.els.vscroll.hidden = false;
+      this.applyColumnWidth(false);
+      this.scrollToPage(cur, false);
+    } else {
+      this.els.vscroll.hidden = true;
+      this.vEls?.forEach((_, i) => this.unloadV(i));
+      this.panX = 0; this.panY = 0;
+      this.layout();
+      if (!this.flip) this.createFlip();
+      else { this.flip.turnToPage(cur); this.onPage(cur); }
+      this.els.shield.hidden = this.zoom === 1;
+      this.clampPan();
+      this.applyTransform();
+    }
+    if (!initial) b.focus({ preventScroll: true });
+  }
+
+  buildVertical() {
+    this.vEls = [];
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < this.n; i++) {
+      const m = this.media?.[i];
+      const el = document.createElement('div');
+      el.className = 'vpage';
+      el.dataset.page = String(i);
+      el.style.aspectRatio = String(m?.width && m?.height ? m.width / m.height : this.aspect);
+      if (m?.type === 'video') {
+        el.classList.add('vpage--video');
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: video${m.duration ? `, ${formatDuration(m.duration)}` : ''}`);
+        el.append(this.videoBox(i, m));
+      } else {
+        el.setAttribute('role', 'img');
+        el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
+        el.innerHTML = `<span class="pw-num" aria-hidden="true">${i + 1}</span>`;
+        if (this.thumbUrls[i]) {
+          const img = new Image();
+          img.className = 'pw-thumb';
+          img.alt = '';
+          img.src = this.thumbUrls[i];
+          el.append(img);
+        }
+      }
+      this.vEls.push(el);
+      this.vRendered[i] = 0;
+      frag.append(el);
+    }
+    this.els.vcol.style.setProperty('--v-gap', `${V_GAP}px`);
+    this.els.vcol.append(frag);
+    this.vObserver = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const i = Number(e.target.dataset.page);
+        if (e.isIntersecting) this.loadV(i); else this.unloadV(i);
+      }
+    }, { root: this.els.vscroll, rootMargin: '150% 0px' });
+    this.vEls.forEach((el) => this.vObserver.observe(el));
+  }
+
+  /** Column width: fits the stage at 100%, grows with zoom. Keeps the current page in place. */
+  applyColumnWidth(keepPlace) {
+    const sc = this.els.vscroll;
+    const el = this.vEls?.[this.current];
+    const ratio = keepPlace && el && el.offsetHeight ? (sc.scrollTop - el.offsetTop) / el.offsetHeight : null;
+    const base = Math.max(160, Math.min(sc.clientWidth - 32, 880));
+    this.colW = Math.round(base * this.zoom);
+    this.els.vcol.style.width = `${this.colW}px`;
+    if (ratio !== null) sc.scrollTop = el.offsetTop + ratio * el.offsetHeight;
+  }
+
+  scrollToPage(i, smooth) {
+    const el = this.vEls?.[i];
+    if (!el) return;
+    const behavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto';
+    this.els.vscroll.scrollTo({ top: Math.max(0, el.offsetTop - V_GAP / 2), behavior });
+    this.onPage(i);
+  }
+
+  pageAtCentre() {
+    const sc = this.els.vscroll;
+    const y = sc.scrollTop + sc.clientHeight / 2;
+    let lo = 0;
+    let hi = this.n - 1;
+    while (lo < hi) { // last page whose top is above the centre line
+      const mid = (lo + hi + 1) >> 1;
+      if (this.vEls[mid].offsetTop <= y) lo = mid; else hi = mid - 1;
+    }
+    if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) return this.n - 1;
+    return lo;
+  }
+
+  vWantPx(i) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const m = this.media?.[i];
+    return Math.min(this.capPx(m?.width && m?.height ? m.width / m.height : this.aspect), Math.ceil((this.colW || 600) * dpr));
+  }
+
+  loadV(i) {
+    const el = this.vEls[i];
+    el.dataset.loaded = '1';
+    const m = this.media?.[i];
+    if (m?.type === 'video') { this.attachVideo(i, $('.pw-media', el)); return; }
+    if (m) {
+      if (!$('img.pw-full', el) && m.src) {
+        const img = new Image();
+        img.className = 'pw-full';
+        img.alt = '';
+        img.decoding = 'async';
+        img.src = m.src;
+        el.append(img);
+      }
+      return;
+    }
+    this.renderV(i);
+  }
+
+  renderV(i) {
+    if (!this.pdf || this.vJobs.has(i)) return;
+    const want = this.vWantPx(i);
+    if (this.vRendered[i] >= want * 0.9) return;
+    const job = renderPage(this.pdf, i + 1, want);
+    this.vJobs.set(i, job);
+    job.promise.then((canvas) => {
+      const el = this.vEls[i];
+      if (this.destroyed || this.vJobs.get(i) !== job || !el.dataset.loaded) { canvas.width = 0; return; }
+      $$('canvas.pw-canvas', el).forEach((c) => { c.width = 0; c.height = 0; c.remove(); });
+      canvas.className = 'pw-canvas';
+      canvas.setAttribute('aria-hidden', 'true');
+      el.append(canvas);
+      this.vRendered[i] = want;
+    }).catch(() => {}).finally(() => { if (this.vJobs.get(i) === job) this.vJobs.delete(i); });
+  }
+
+  unloadV(i) {
+    const el = this.vEls?.[i];
+    if (!el) return;
+    delete el.dataset.loaded;
+    const m = this.media?.[i];
+    if (m?.type === 'video') { this.releaseVideo(i, $('.pw-media', el)); return; }
+    $('img.pw-full', el)?.remove();
+    if (this.vJobs.has(i)) { this.vJobs.get(i).cancel(); this.vJobs.delete(i); }
+    $$('canvas.pw-canvas', el).forEach((c) => { c.width = 0; c.height = 0; c.remove(); });
+    this.vRendered[i] = 0;
+    this.releaseDeep(i);
+  }
+
+  /** Vertical mode, PDF format: re-render loaded pages when zoom changed the column width. */
+  updateVertical() {
+    if (!this.pdf || !this.vEls) return;
+    this.vEls.forEach((el, i) => { if (el.dataset.loaded) this.renderV(i); });
+  }
+
+  // ---------------------------------------------------------------- deep zoom (media pages)
+  deepHost(i) {
+    return this.mode === 'vertical' ? this.vEls?.[i] : this.pageEls?.[i]?.firstElementChild;
+  }
+
+  updateDeep() {
+    if (!this.media) return;
+    let want = [];
+    if (this.zoom > DEEP_ZOOM) {
+      if (this.mode === 'vertical') want = [this.current - 1, this.current, this.current + 1].filter((i) => this.vEls?.[i]?.dataset.loaded);
+      else want = this.spread(this.current).filter((i) => i !== null);
+      want = want.filter((i) => i >= 0 && i < this.n && this.media[i].type !== 'video' && this.media[i].original);
+    }
+    for (const i of [...this.deep.keys()]) if (!want.includes(i)) this.releaseDeep(i);
+    want.forEach((i) => this.loadDeep(i));
+    if (!want.length) this.closeOrigPdfs();
+  }
+
+  openOrigPdf(url) {
+    if (!this.origPdfs.has(url)) {
+      // Fetch the bytes here so blob: URLs (local mode) and public URLs behave the same.
+      this.origPdfs.set(url, fetch(url).then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      }).then((buf) => openPdf({ data: new Uint8Array(buf) })));
+    }
+    return this.origPdfs.get(url);
+  }
+
+  closeOrigPdfs() {
+    for (const p of this.origPdfs.values()) p.then(({ task }) => task.destroy()).catch(() => {});
+    this.origPdfs.clear();
+  }
+
+  loadDeep(i) {
+    const host = this.deepHost(i);
+    const m = this.media[i];
+    const o = m.original;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = this.mode === 'vertical' ? (this.colW || 600) : (this.landscape ? this.bookW / 2 : this.bookW) * this.zoom;
+    const aspect = m.width && m.height ? m.width / m.height : this.aspect;
+    const wantW = Math.min(Math.round(DEEP_MAX_EDGE * Math.min(1, aspect)), Math.ceil(cssW * dpr));
+    const cur = this.deep.get(i);
+    if (!host || (cur && (!o.isPdf || cur.px >= wantW * 0.9))) return;
+    if (cur) this.releaseDeep(i);
+    const entry = { el: null, job: null, px: wantW };
+    this.deep.set(i, entry);
+    if (!o.isPdf) {
+      // Full-resolution image file. Shown once decoded so the display copy never blinks out.
+      const img = new Image();
+      img.className = 'pw-orig';
+      img.alt = '';
+      img.draggable = false;
+      img.src = o.src;
+      entry.el = img;
+      img.decode().then(() => { if (this.deep.get(i) === entry) host.append(img); }).catch(() => {});
+      return;
+    }
+    this.openOrigPdf(o.src).then(({ pdf }) => {
+      if (this.deep.get(i) !== entry) return null;
+      entry.job = renderPage(pdf, (o.page || 0) + 1, wantW);
+      return entry.job.promise;
+    }).then((canvas) => {
+      if (!canvas) return;
+      if (this.deep.get(i) !== entry || this.destroyed) { canvas.width = 0; return; }
+      canvas.className = 'pw-orig';
+      canvas.setAttribute('aria-hidden', 'true');
+      entry.el = canvas;
+      host.append(canvas);
+    }).catch(() => { /* keep the display image */ });
+  }
+
+  /** Releases one deep-zoom original, or all of them. */
+  releaseDeep(i) {
+    const keys = i === undefined ? [...this.deep.keys()] : [i];
+    for (const k of keys) {
+      const e = this.deep.get(k);
+      if (!e) continue;
+      this.deep.delete(k);
+      e.job?.cancel();
+      if (e.el) {
+        if (e.el.tagName === 'CANVAS') { e.el.width = 0; e.el.height = 0; } else e.el.removeAttribute('src');
+        e.el.remove();
+      }
+    }
+    if (i === undefined) this.closeOrigPdfs();
   }
 }

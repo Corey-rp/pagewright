@@ -1,3 +1,4 @@
 page-flip 2.0.7 (MIT) https://github.com/Nodlik/StPageFlip
 pdfjs-dist 6.5.438 (Apache-2.0) https://github.com/mozilla/pdf.js - legacy ES module build, cmaps, standard_fonts, wasm decoders (see LICENSE_* files inside).
 supabase-js 2.120.0 (MIT) https://github.com/supabase/supabase-js - UMD build dist/umd/supabase.js from npm @supabase/supabase-js@2.120.0, loaded only in cloud mode (exposes window.supabase).
+pdf-lib 1.17.1 (MIT) https://github.com/Hopding/pdf-lib - UMD build dist/pdf-lib.min.js from npm pdf-lib@1.17.1, loaded only when a book is downloaded as PDF (exposes window.PDFLib).

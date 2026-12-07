@@ -1,15 +1,18 @@
 // Publication storage: bundled samples (samples/index.json) + local uploads (IndexedDB).
 // Used directly in local-only mode; js/data.js puts the cloud layer alongside it.
-// IndexedDB layout (db "pagewright", v2):
+// IndexedDB layout (db "pagewright", v3):
 //   pubs   { id, kind, format, title, description, category, publisher, date, pages, allowDownload,
 //            allowShare, fileName, fileSize, pageWidth, pageHeight, cover: Blob, createdAt }
 //          format 'pdf' (v1 uploads, read with pdf.js) or 'media' (image/video pages)
 //   files  key id -> original Blob (the PDF for 'pdf'; optional original PDF or video for 'media')
 //   thumbs key id -> Blob[] (one small JPEG per page, 'pdf' format only)
-//   pages  key id -> [{ type, blob, mime, thumb, poster, width, height, duration }] ('media' only)
+//   pages  key id -> [{ type, blob, mime, thumb, poster, width, height, duration, orig }] ('media' only)
+//          orig = { key, page, width, height, mime } points into originals[key], or null
+//   originals key id -> Blob[] (v3: full-resolution source files, each stored once; a source PDF
+//          is shared by all of its pages). Publications saved before v3 have none.
 
 const DB_NAME = 'pagewright';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise;
 
 function openDb() {
@@ -22,9 +25,16 @@ function openDb() {
       if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
       if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs');
       if (!db.objectStoreNames.contains('pages')) db.createObjectStore('pages');
+      // v3: only adds a store, so existing publications are untouched.
+      if (!db.objectStoreNames.contains('originals')) db.createObjectStore('originals');
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => { db.close(); dbPromise = null; }; // another tab upgraded
+      resolve(db);
+    };
+    req.onerror = () => { dbPromise = null; reject(req.error); };
+    req.onblocked = () => console.warn('Pagewright storage upgrade is waiting for other tabs to close.');
   });
   return dbPromise;
 }
@@ -98,13 +108,17 @@ export async function getPub(id) {
 /** Saves a publication made of image/video pages (see js/media.js). `original` is optional. */
 export async function saveMediaPub(meta, pages, coverBlob, original) {
   const record = { ...meta, format: 'media', cover: coverBlob, createdAt: Date.now() };
+  const blobs = [];
+  const keyOf = (b) => { let k = blobs.indexOf(b); if (k < 0) { k = blobs.length; blobs.push(b); } return k; };
   const stored = pages.map((p) => ({
     type: p.type, blob: p.blob, mime: p.mime, thumb: p.thumb, poster: p.poster,
     width: p.width, height: p.height, duration: p.duration,
+    orig: p.orig?.blob ? { key: keyOf(p.orig.blob), page: p.orig.page ?? null, width: p.orig.width || null, height: p.orig.height || null, mime: p.orig.mime } : null,
   }));
-  await tx(['pubs', 'files', 'pages'], 'readwrite', (t) => {
+  await tx(['pubs', 'files', 'pages', 'originals'], 'readwrite', (t) => {
     t.objectStore('pubs').put(record);
     t.objectStore('pages').put(stored, meta.id);
+    if (blobs.length) t.objectStore('originals').put(blobs, meta.id);
     if (original) t.objectStore('files').put(original, meta.id);
   });
   return record;
@@ -112,12 +126,20 @@ export async function saveMediaPub(meta, pages, coverBlob, original) {
 
 /** Page list for a local 'media' publication, with object URLs. Call the returned revoke() when done. */
 export async function getLocalPages(pub) {
-  const list = (await tx(['pages'], 'readonly', (t) => reqP(t.objectStore('pages').get(pub.id)))) || [];
+  const [list = [], blobs = []] = await tx(['pages', 'originals'], 'readonly', (t) => Promise.all([
+    reqP(t.objectStore('pages').get(pub.id)), reqP(t.objectStore('originals').get(pub.id)),
+  ]).then((r) => r.map((x) => x || [])));
   const urls = [];
   const url = (b) => { if (!b) return ''; const u = URL.createObjectURL(b); urls.push(u); return u; };
+  const origUrls = new Map();
+  const origUrl = (k) => { if (!origUrls.has(k)) origUrls.set(k, url(blobs[k])); return origUrls.get(k); };
   const pages = list.map((p) => ({
     type: p.type, src: url(p.blob), thumb: url(p.thumb), poster: url(p.poster),
-    width: p.width, height: p.height, duration: p.duration,
+    width: p.width, height: p.height, duration: p.duration, mime: p.mime,
+    original: p.orig && blobs[p.orig.key] ? {
+      src: origUrl(p.orig.key), page: p.orig.page, width: p.orig.width, height: p.orig.height,
+      mime: p.orig.mime || blobs[p.orig.key].type, isPdf: (p.orig.mime || blobs[p.orig.key].type) === 'application/pdf',
+    } : null,
   }));
   return { pages, revoke: () => urls.forEach((u) => URL.revokeObjectURL(u)) };
 }
@@ -141,7 +163,8 @@ export async function savePub(meta, pdfBlob, coverBlob, thumbBlobs) {
 }
 
 export async function deletePub(id) {
-  await tx(['pubs', 'files', 'thumbs', 'pages'], 'readwrite', (t) => {
+  await tx(['pubs', 'files', 'thumbs', 'pages', 'originals'], 'readwrite', (t) => {
+    t.objectStore('originals').delete(id);
     t.objectStore('pubs').delete(id);
     t.objectStore('files').delete(id);
     t.objectStore('thumbs').delete(id);

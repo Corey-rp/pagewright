@@ -2,7 +2,8 @@
 // Used for #/read/:id and #/embed/:id.
 import { icon, esc, siteBase, $ } from './ui.js';
 import { openShareDialog } from './share.js';
-import { addView, getPages, triggerDownload, canDownload } from './data.js';
+import { addView, getPages, canDownload, getUser } from './data.js';
+import { openDownloadDialog } from './download.js';
 
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 
@@ -21,6 +22,8 @@ export class VideoPlayer {
 
   async init() {
     const p = this.pub;
+    if (p.source === 'cloud') this.user = await getUser().catch(() => null);
+    if (this.destroyed) return;
     const docUrl = `${siteBase()}#/doc/${p.id}`;
     const btn = (name, label, ico) => `<button class="icon-btn" type="button" data-act="${name}" aria-label="${label}" title="${label}">${icon(ico)}</button>`;
     this.host.innerHTML = `
@@ -32,7 +35,7 @@ export class VideoPlayer {
           : `<h1 class="reader-title">${esc(p.title)}</h1>`}
         <div class="reader-tools">
           ${p.allowShare !== false ? btn('share', 'Share', 'share') : ''}
-          ${canDownload(p) ? btn('download', 'Download video', 'download') : ''}
+          ${canDownload(p, this.user) ? btn('download', 'Download video', 'download') : ''}
         </div>
       </header>
       <div class="player-stage">
@@ -45,7 +48,7 @@ export class VideoPlayer {
       const b = e.target.closest('[data-act]');
       if (!b) return;
       if (b.dataset.act === 'share') openShareDialog(p, this.root);
-      if (b.dataset.act === 'download') triggerDownload(p);
+      if (b.dataset.act === 'download') openDownloadDialog(p, this.root, this.user);
     });
     this.on(window, 'keydown', (e) => {
       if (e.key !== 'Escape' || this.embed || fsElement() || e.target.closest?.('dialog')) return;

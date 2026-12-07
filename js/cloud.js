@@ -3,6 +3,7 @@
 // the views already use ({ id, title, coverUrl, pages, ... }) with source 'cloud'.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET } from './config.js';
 import { extFor } from './media.js';
+import { toast } from './ui.js';
 
 let client = null;
 let clientPromise = null;
@@ -61,7 +62,47 @@ async function loadProfile() {
   const { data, error } = await client.rpc('ensure_profile');
   if (error) { console.warn('Could not load profile', error); profile = null; return null; }
   profile = Array.isArray(data) ? data[0] : data;
+  await applyPendingUsername();
   return profile;
+}
+
+export const HANDLE_RE = /^[a-z0-9_]{3,30}$/;
+export const RANDOM_HANDLE_RE = /^reader_[0-9a-f]{8}$/;
+const usernameTried = new Set();
+
+/**
+ * New accounts get a random handle from ensure_profile(). If the user chose a username at
+ * sign-up (stored in user_metadata.username), claim it once the profile exists.
+ */
+async function applyPendingUsername() {
+  const wanted = String(session?.user?.user_metadata?.username || '').toLowerCase();
+  if (!profile || !RANDOM_HANDLE_RE.test(profile.handle) || !HANDLE_RE.test(wanted)) return;
+  if (usernameTried.has(session.user.id)) return;
+  usernameTried.add(session.user.id);
+  try {
+    await updateProfile({
+      handle: wanted,
+      display_name: !profile.display_name || profile.display_name === 'Reader' ? wanted : profile.display_name,
+      bio: profile.bio || '',
+    });
+  } catch (err) {
+    if (/taken/i.test(err?.message || '')) {
+      toast('That username was taken, pick another in Settings');
+      // Forget the wanted name so the toast doesn't come back on every page load.
+      client.auth.updateUser({ data: { username: null } }).catch(() => {});
+    } else console.warn('Could not set the chosen username', err);
+  }
+}
+
+/** True when nobody has `handle` (or it is `mine`). Anyone can read profiles. */
+export async function isHandleAvailable(handle, mine = '') {
+  await init();
+  const h = String(handle || '').toLowerCase();
+  if (!HANDLE_RE.test(h)) return false;
+  if (mine && h === mine) return true;
+  const { data, error } = await client.from('profiles').select('id').eq('handle', h).limit(1);
+  if (error) throw error;
+  return !data.length;
 }
 
 /** { id, email, profile } for the signed-in user, or null. */
@@ -86,9 +127,11 @@ export async function signInWithPassword(email, password) {
 }
 
 /** Creates an account. Returns { needsConfirm } when the project requires email confirmation. */
-export async function signUp(email, password, redirectTo) {
+export async function signUp(email, password, redirectTo, username = '') {
   await init();
-  const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } });
+  const options = { emailRedirectTo: redirectTo };
+  if (username) options.data = { username: String(username).toLowerCase() };
+  const { data, error } = await client.auth.signUp({ email, password, options });
   if (error) throw error;
   if (data.session) { await loadProfile(); return { needsConfirm: false }; }
   return { needsConfirm: true };
@@ -120,14 +163,17 @@ export async function getMyProfile() {
 
 export async function updateProfile({ handle, display_name, bio }) {
   await init();
+  const row = { handle };
+  if (display_name !== undefined) row.display_name = display_name;
+  if (bio !== undefined) row.bio = bio;
   const { data, error } = await client.from('profiles')
-    .update({ handle, display_name, bio })
+    .update(row)
     .eq('id', session.user.id)
     .select()
     .single();
   if (error) {
-    if (error.code === '23505') throw new Error('That handle is taken. Try another one.');
-    if (error.code === '23514') throw new Error('Handles use 3 to 30 lowercase letters, numbers or underscores.');
+    if (error.code === '23505') throw new Error('That username is taken. Try another one.');
+    if (error.code === '23514') throw new Error('Usernames use 3 to 30 lowercase letters, numbers or underscores.');
     throw error;
   }
   profile = data;
@@ -219,17 +265,28 @@ export async function getPub(id) {
   return data ? normalize(data) : null;
 }
 
+const PAGE_COLUMNS = 'idx, type, path, thumb_path, poster_path, width, height, duration_s';
+const ORIGINAL_COLUMNS = 'original_path, original_page, original_width, original_height';
+// "column does not exist" (Postgres) or "not in the schema cache" (PostgREST): 0002 not run yet.
+const missingColumn = (e) => e && (e.code === '42703' || e.code === 'PGRST204' || /original_(path|page|width|height)/.test(e.message || ''));
+
 export async function getPages(pub) {
   await init();
-  const { data, error } = await client.from('pages')
-    .select('idx, type, path, thumb_path, poster_path, width, height, duration_s')
-    .eq('publication_id', pub.id)
-    .order('idx');
+  const run = (cols) => client.from('pages').select(cols).eq('publication_id', pub.id).order('idx');
+  let { data, error } = await run(`${PAGE_COLUMNS}, ${ORIGINAL_COLUMNS}`);
+  if (missingColumn(error)) ({ data, error } = await run(PAGE_COLUMNS)); // database without 0002_originals.sql
   if (error) throw error;
-  return data.map((p) => ({
-    type: p.type, src: publicUrl(p.path), thumb: publicUrl(p.thumb_path), poster: publicUrl(p.poster_path),
-    width: p.width, height: p.height, duration: p.duration_s,
-  }));
+  return data.map((p) => {
+    const isPdf = !!p.original_path && (p.original_page !== null && p.original_page !== undefined || /\.pdf$/i.test(p.original_path));
+    return {
+      type: p.type, src: publicUrl(p.path), thumb: publicUrl(p.thumb_path), poster: publicUrl(p.poster_path),
+      width: p.width, height: p.height, duration: p.duration_s,
+      original: p.original_path ? {
+        src: publicUrl(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
+        width: p.original_width, height: p.original_height, isPdf,
+      } : null,
+    };
+  });
 }
 
 export async function updatePub(id, fields) {
@@ -319,10 +376,22 @@ export async function publish(meta, pages, cover, original, onProgress) {
   const add = (index, path, blob, mime) => { if (blob) jobs.push({ index, path: `${folder}/${path}`, blob, mime: mime || blob.type }); };
   add('cover', `cover.${extFor(cover)}`, cover);
   if (original) add('original', `original.${original.ext}`, original.blob, original.mime);
+  // Full-resolution originals: each source blob is uploaded once (a source PDF is shared by all
+  // of its pages; a whole-publication original PDF is reused instead of uploaded twice).
+  const origPath = new Map();
+  if (original) origPath.set(original.blob, jobs[jobs.length - 1].path);
+  let srcN = 0;
   pages.forEach((p, i) => {
     add(i, `p-${pad(i)}.${p.ext}`, p.blob, p.mime);
     if (p.thumb) add(i, `t-${pad(i)}.${extFor(p.thumb)}`, p.thumb);
     if (p.poster) add(i, `poster-${pad(i)}.${extFor(p.poster)}`, p.poster);
+    const o = p.orig;
+    if (o?.blob && !origPath.has(o.blob)) {
+      if (o.blob === p.blob) { origPath.set(o.blob, jobs.find((j) => j.index === i).path); return; } // kept GIF
+      const name = o.mime === 'application/pdf' ? `src-${++srcN}.pdf` : `o-${pad(i)}.${o.ext}`;
+      add(o.mime === 'application/pdf' ? 'original' : i, name, o.blob, o.mime);
+      origPath.set(o.blob, jobs[jobs.length - 1].path);
+    }
   });
   const totalBytes = jobs.reduce((s, j) => s + j.blob.size, 0) || 1;
   const perIndex = new Map();
@@ -356,14 +425,24 @@ export async function publish(meta, pages, cover, original, onProgress) {
     };
     await Promise.all([worker(), worker(), worker()]);
 
-    const rows = pages.map((p, i) => ({
+    let rows = pages.map((p, i) => ({
       publication_id: id, idx: i, type: p.type,
       path: pathOf(i, 'p-'), thumb_path: pathOf(i, 't-'), poster_path: pathOf(i, 'poster-'),
       width: p.width ? Math.round(p.width) : null, height: p.height ? Math.round(p.height) : null,
       duration_s: Number.isFinite(p.duration) ? p.duration : null,
+      original_path: (p.orig?.blob && origPath.get(p.orig.blob)) || null,
+      original_page: p.orig?.blob && Number.isInteger(p.orig.page) ? p.orig.page : null,
+      original_width: p.orig?.width ? Math.round(p.orig.width) : null,
+      original_height: p.orig?.height ? Math.round(p.orig.height) : null,
     }));
     for (let i = 0; i < rows.length; i += 200) {
-      const { error } = await client.from('pages').insert(rows.slice(i, i + 200));
+      let { error } = await client.from('pages').insert(rows.slice(i, i + 200));
+      if (missingColumn(error) && i === 0) {
+        // The database has not had 0002_originals.sql yet: publish without original columns.
+        console.warn('Run supabase/migrations/0002_originals.sql to keep full-resolution originals.');
+        rows = rows.map(({ original_path: a, original_page: b, original_width: c, original_height: d, ...r }) => r);
+        ({ error } = await client.from('pages').insert(rows.slice(i, i + 200)));
+      }
       if (error) throw error;
     }
     const { error: upErr } = await client.from('publications').update({

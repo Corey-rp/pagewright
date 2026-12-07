@@ -2,7 +2,11 @@
 //   PDF    -> one WebP image per page (max 2000px long edge) + 360px thumbnail
 //   Image  -> resized WebP (small GIFs kept as-is so they keep their animation) + thumbnail
 //   Video  -> the file as-is + a poster frame and thumbnail captured with <video> + canvas
-// Each page is { type, blob, mime, ext, thumb, poster, width, height, duration, label, source }.
+// Each page is { type, blob, mime, ext, thumb, poster, width, height, duration, label, source, orig }.
+// `orig` records the full-resolution source kept next to the light display image:
+//   image pages: { blob: <the file as uploaded>, mime, ext, width, height, page: null }
+//   PDF pages:   { blob: <the source PDF, shared by all its pages>, mime, ext, page: <0-based> }
+//   null when there is none (videos are their own original) or the file is above maxBytes.
 import { openPdf, renderPage } from './pdf.js';
 
 export const MAX_EDGE = 2000;
@@ -10,6 +14,7 @@ export const THUMB_EDGE = 360;
 export const COVER_EDGE = 720;
 const QUALITY = 0.85;
 const GIF_KEEP_BYTES = 6 * 1024 * 1024;
+export const ORIGINAL_TOO_LARGE = 'Original too large to keep, a 2000px copy will be used.';
 
 const TYPES = {
   'application/pdf': ['pdf', 'pdf'],
@@ -95,7 +100,7 @@ async function loadImage(file) {
   }
 }
 
-async function processImage(file, info) {
+async function processImage(file, info, maxBytes) {
   let bmp;
   try { bmp = await loadImage(file); } catch {
     throw new MediaError(`"${file.name}" could not be read by this browser${info.ext === 'avif' ? ' (AVIF needs a recent browser)' : ''}.`);
@@ -111,10 +116,15 @@ async function processImage(file, info) {
     page = { blob: full.blob, mime: full.blob.type, ext: extFor(full.blob), width: full.width, height: full.height };
   }
   bmp.close?.();
-  return [{ type: 'image', ...page, thumb: thumb.blob, poster: null, duration: null, label: file.name, source: file.name }];
+  const keep = !maxBytes || file.size <= maxBytes;
+  const orig = keep ? { blob: file, mime: info.mime, ext: info.ext, width: sw, height: sh, page: null } : null;
+  return [{
+    type: 'image', ...page, thumb: thumb.blob, poster: null, duration: null, label: file.name, source: file.name,
+    orig, warning: keep ? null : ORIGINAL_TOO_LARGE,
+  }];
 }
 
-async function processPdf(file, onStep) {
+async function processPdf(file, onStep, maxBytes) {
   let opened;
   try {
     opened = await openPdf({ data: new Uint8Array(await file.arrayBuffer()) });
@@ -123,6 +133,7 @@ async function processPdf(file, onStep) {
   }
   const { pdf, task } = opened;
   const pages = [];
+  const keep = !maxBytes || file.size <= maxBytes;
   try {
     for (let i = 1; i <= pdf.numPages; i++) {
       onStep?.(i, pdf.numPages);
@@ -136,6 +147,8 @@ async function processPdf(file, onStep) {
       pages.push({
         type: 'image', blob, mime: blob.type, ext: extFor(blob), width: canvas.width, height: canvas.height,
         thumb: thumb.blob, poster: null, duration: null, label: `${file.name}, page ${i}`, source: file.name,
+        orig: keep ? { blob: file, mime: 'application/pdf', ext: 'pdf', width: Math.round(vp.width), height: Math.round(vp.height), page: i - 1 } : null,
+        warning: !keep && i === 1 ? ORIGINAL_TOO_LARGE : null,
       });
       canvas.width = 0; canvas.height = 0;
     }
@@ -193,7 +206,7 @@ async function processVideo(file, info) {
   return [{
     type: 'video', blob: file, mime: info.mime, ext: info.ext,
     width: p.width || null, height: p.height || null, duration: p.duration ?? null,
-    thumb: p.thumb || null, poster: p.poster || null, label: file.name, source: file.name, warning,
+    thumb: p.thumb || null, poster: p.poster || null, label: file.name, source: file.name, warning, orig: null,
   }];
 }
 
@@ -210,8 +223,8 @@ export async function processFile(file, { maxBytes, onStep } = {}) {
     }
     return processVideo(file, info);
   }
-  if (info.kind === 'image') return processImage(file, info);
-  return processPdf(file, onStep);
+  if (info.kind === 'image') return processImage(file, info, maxBytes);
+  return processPdf(file, onStep, maxBytes);
 }
 
 /** A cover image (max 720px) made from the first page's full image or poster. */

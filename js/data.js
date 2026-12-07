@@ -76,8 +76,20 @@ export async function updatePub(pub, fields) {
   return store.getPub(pub.id);
 }
 
-export const canDownload = (pub) => pub.allowDownload !== false
-  && (pub.source === 'sample' || pub.format === 'pdf' || !!pub.hasOriginal);
+/** True when `user` (from getUser(), or null) owns `pub`. Local uploads belong to this browser. */
+export const isOwner = (pub, user) => pub.source === 'local' || (!!user && !!pub.owner && user.id === pub.owner);
+
+const downloadSetting = (pub) => (pub.allowDownloadSetting ?? pub.allowDownload) !== false;
+const hasOriginalFile = (pub) => pub.source === 'sample' || pub.format === 'pdf' || !!pub.hasOriginal;
+
+/** The single original file (one PDF or one video) can be downloaded. Owners always can. */
+export const canDownloadOriginal = (pub, user = null) => hasOriginalFile(pub) && (downloadSetting(pub) || isOwner(pub, user));
+
+/** The book can be downloaded as a PDF built in the browser. Owners always can. */
+export const canDownloadBook = (pub, user = null) => pub.kind !== 'video' && (downloadSetting(pub) || isOwner(pub, user));
+
+/** Anything to offer in the download dialog. */
+export const canDownload = (pub, user = null) => canDownloadBook(pub, user) || canDownloadOriginal(pub, user);
 
 export const { triggerDownload, getPdfSource, getThumbs } = store;
 

@@ -13,6 +13,7 @@ const PATHS = {
   'first': '<path d="M17 18l-6-6 6-6M7 6v12"/>',
   'last': '<path d="M7 18l6-6-6-6M17 6v12"/>',
   grid: '<rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/>',
+  rows: '<rect x="6" y="3" width="12" height="7.5"/><rect x="6" y="13.5" width="12" height="7.5"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   share: '<path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
   download: '<path d="M12 3v12M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',

@@ -2,8 +2,9 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
-  triggerDownload, canDownload, maxFileBytes, CATEGORIES,
+  canDownload, maxFileBytes, CATEGORIES,
 } from './data.js';
+import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
@@ -246,7 +247,7 @@ export async function upload(main) {
         </div>
         <fieldset class="field">
           <legend class="vh">Permissions</legend>
-          <label class="toggle"><span>Allow download<small>Readers can save the original PDF or video (when the publication is a single PDF or a video).</small></span><input type="checkbox" name="allowDownload" checked></label>
+          <label class="toggle"><span>Allow download<small>Readers can save the publication as a PDF, and the original file when it is a single PDF or a video.</small></span><input type="checkbox" name="allowDownload" checked></label>
           <label class="toggle"><span>Allow sharing<small>Show share links and embed code.</small></span><input type="checkbox" name="allowShare" checked></label>
         </fieldset>
         <p class="form-error" role="alert" hidden></p>
@@ -504,7 +505,7 @@ export async function doc(main, id) {
       ${p.description ? `<p class="doc__desc">${esc(p.description)}</p>` : ''}
       <div class="doc__actions">
         <a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>
-        ${canDownload(p) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
+        ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && isOwner ? '<a class="btn" href="#/me">Edit</a>' : ''}
         ${isOwner ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
@@ -517,7 +518,7 @@ export async function doc(main, id) {
     </div>
   </article>`;
   bindShare(main);
-  $('[data-download]', main)?.addEventListener('click', () => triggerDownload(p).catch((err) => toast(err.message)));
+  $('[data-download]', main)?.addEventListener('click', () => openDownloadDialog(p, document.body, user));
   $('[data-delete]', main)?.addEventListener('click', async (e) => {
     const where = p.source === 'local' ? 'from this browser' : 'for everyone';
     if (!window.confirm(`Delete "${p.title}" ${where}? This cannot be undone.`)) return;
@@ -546,6 +547,60 @@ export async function read(main, id, page, embed = false) {
     : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1) });
   viewer.init();
   return () => viewer.destroy();
+}
+
+// ------------------------------------------------------------------ usernames
+const HANDLE_RE = /^[a-z0-9_]{3,30}$/;
+const RANDOM_HANDLE_RE = /^reader_[0-9a-f]{8}$/;
+const HANDLE_RULE = '3 to 30 lowercase letters, numbers or underscores.';
+
+/**
+ * Live username check: lowercases as you type and, 400ms after the last key, asks whether the
+ * name is free. Returns { state(): 'ok'|'taken'|'invalid'|'checking'|'error'|'empty', ready() }.
+ * `mine` is the user's current handle (always counts as available).
+ */
+function bindUsernameCheck(input, out, { mine: mineOpt = '', onChange } = {}) {
+  const mineNow = () => (typeof mineOpt === 'function' ? mineOpt() : mineOpt);
+  let state = input.value ? 'checking' : 'empty';
+  let seq = 0;
+  let timer;
+  let pending = Promise.resolve();
+  const show = (st, text) => {
+    state = st;
+    out.textContent = text;
+    out.dataset.state = st;
+    input.setAttribute('aria-invalid', String(st === 'taken' || st === 'invalid'));
+    onChange?.(st, input.value);
+  };
+  const run = () => {
+    const v = input.value;
+    const my = ++seq;
+    if (!v) { show('empty', ''); return Promise.resolve(); }
+    if (!HANDLE_RE.test(v)) { show('invalid', `Use ${HANDLE_RULE}`); return Promise.resolve(); }
+    const mine = mineNow();
+    if (mine && v === mine) { show('ok', 'This is your current username.'); return Promise.resolve(); }
+    show('checking', 'Checking...');
+    pending = cloud().then((c) => c.isHandleAvailable(v, mine)).then((free) => {
+      if (my === seq) show(free ? 'ok' : 'taken', free ? 'Available' : 'Taken');
+    }).catch(() => { if (my === seq) show('error', 'Could not check right now. You can still try.'); });
+    return pending;
+  };
+  input.addEventListener('input', () => {
+    const pos = input.selectionStart;
+    const clean = input.value.toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (clean !== input.value) { input.value = clean; try { input.setSelectionRange(pos, pos); } catch { /* not focusable */ } }
+    clearTimeout(timer);
+    seq++;
+    if (!clean) { show('empty', ''); return; }
+    show('checking', 'Checking...');
+    timer = setTimeout(run, 400);
+  });
+  if (input.value) run();
+  return {
+    state: () => state,
+    /** Runs any pending check now and resolves with the final state. */
+    async ready() { if (state === 'checking') { clearTimeout(timer); await run(); } return state; },
+  };
 }
 
 // ------------------------------------------------------------------ sign in
@@ -594,6 +649,10 @@ export async function signin(main, initialMode = 'signin') {
       <p>${c.p}</p>
       <form class="form gate__form" novalidate>
         <div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+        ${mode === 'signup' ? `<div class="field"><label for="username">Username</label>
+          <input id="username" name="username" type="text" maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" required aria-describedby="username-hint username-status">
+          <span class="hint" id="username-hint">3 to 30 lowercase letters, numbers or underscores. This is your public profile link.</span>
+          <span class="username-status" id="username-status" aria-live="polite"></span></div>` : ''}
         ${needsPw ? `<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required></div>` : ''}
         <p class="form-error" role="alert" hidden></p>
         <div><button class="btn btn--primary" type="submit">${c.btn}</button></div>
@@ -614,12 +673,20 @@ export async function signin(main, initialMode = 'signin') {
     const form = $('form', main);
     const err = $('.form-error', main);
     const fail = (msg, field = '#email') => { err.textContent = msg; err.hidden = false; $(field, main)?.focus(); };
+    const uCheck = mode === 'signup' ? bindUsernameCheck($('#username', main), $('#username-status', main)) : null;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
       const email = String(fd.get('email') || '').trim();
       const password = String(fd.get('password') || '');
       if (!EMAIL_RE.test(email)) return fail('Enter a valid email address.');
+      let username = '';
+      if (uCheck) {
+        username = String(fd.get('username') || '').trim();
+        if (!HANDLE_RE.test(username)) return fail(`Choose a username: ${HANDLE_RULE}`, '#username');
+        const st = await uCheck.ready();
+        if (st === 'taken') return fail('That username is taken. Try another one.', '#username');
+      }
       if (needsPw && password.length < (mode === 'signup' ? 8 : 1)) return fail(mode === 'signup' ? 'Use at least 8 characters for your password.' : 'Enter your password.', '#password');
       const btn = $('button[type=submit]', form);
       btn.disabled = true; err.hidden = true;
@@ -631,7 +698,7 @@ export async function signin(main, initialMode = 'signin') {
           return;
         }
         if (mode === 'signup') {
-          const { needsConfirm } = await cl.signUp(email, password, siteBase());
+          const { needsConfirm } = await cl.signUp(email, password, siteBase(), username);
           if (!needsConfirm) { location.hash = takeReturn() || '#/settings'; return; }
           sent('Confirm your email', 'One more step.', `We sent a confirmation link to <strong>${esc(email)}</strong>. Open it, then come back here and sign in with your password.`);
           return;
@@ -718,6 +785,7 @@ export async function me(main) {
     <header class="page-head">
       <h1>My publications</h1>
       <p>Edit titles, descriptions and permissions, or delete what you no longer want public. <a href="#/u/${esc(user.profile?.handle || '')}">View your public profile</a>.</p>
+      ${RANDOM_HANDLE_RE.test(user.profile?.handle || '') ? '<p class="username-prompt">Choose a username so people can find your profile. <a class="text-link" href="#/settings">Choose a username</a></p>' : ''}
     </header>
     <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>
   </div>`;
@@ -741,7 +809,7 @@ export async function me(main) {
           <div class="field"><label for="c-${esc(p.id)}">Category</label>
             <select id="c-${esc(p.id)}" name="category">${[...new Set([...CATEGORIES, p.category])].map((c) => `<option ${c === p.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
           <fieldset class="field"><legend class="vh">Permissions</legend>
-            <label class="toggle"><span>Allow download${p.hasOriginal ? '' : '<small>No original file is stored for this publication.</small>'}</span><input type="checkbox" name="allowDownload" ${p.allowDownloadSetting ? 'checked' : ''}></label>
+            <label class="toggle"><span>Allow download<small>${p.hasOriginal ? 'Readers can save it as a PDF and download the original file.' : 'Readers can save it as a PDF.'}</small></span><input type="checkbox" name="allowDownload" ${p.allowDownloadSetting ? 'checked' : ''}></label>
             <label class="toggle"><span>Allow sharing</span><input type="checkbox" name="allowShare" ${p.allowShare ? 'checked' : ''}></label>
           </fieldset>
           <p class="form-error" role="alert" hidden></p>
@@ -828,7 +896,7 @@ export async function profile(main, handle) {
 // ------------------------------------------------------------------ profile settings
 export async function settings(main) {
   setTitle('Profile settings');
-  const user = await requireUser(main, { title: 'Sign in to edit your profile.', lede: 'Your display name, handle and bio appear on your publications.', returnTo: '#/settings' });
+  const user = await requireUser(main, { title: 'Sign in to edit your profile.', lede: 'Your display name, username and bio appear on your publications.', returnTo: '#/settings' });
   if (!user) return null;
   const c = await cloud();
   const prof = await c.getMyProfile();
@@ -841,8 +909,10 @@ export async function settings(main) {
     </header>
     <form class="form settings" novalidate>
       <div class="field"><label for="dn">Display name</label><input id="dn" name="display_name" type="text" maxlength="80" value="${esc(prof.display_name)}"></div>
-      <div class="field"><label for="handle">Handle</label><input id="handle" name="handle" type="text" maxlength="30" pattern="[a-z0-9_]{3,30}" value="${esc(prof.handle)}" autocapitalize="none" spellcheck="false" aria-describedby="handle-hint">
-        <span class="hint" id="handle-hint">3 to 30 lowercase letters, numbers or underscores. Changing it changes your profile link.</span></div>
+      <div class="field"><label for="handle">Username</label><input id="handle" name="handle" type="text" maxlength="30" pattern="[a-z0-9_]{3,30}" value="${esc(prof.handle)}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="handle-hint handle-status handle-link">
+        <span class="hint" id="handle-hint">3 to 30 lowercase letters, numbers or underscores. Changing it changes your profile link.</span>
+        <span class="username-status" id="handle-status" aria-live="polite"></span>
+        <span class="hint" id="handle-link">Your profile link: <span class="username-link">${esc(`${siteBase()}#/u/${prof.handle}`)}</span></span></div>
       <div class="field"><label for="bio">Short bio</label><textarea id="bio" name="bio" maxlength="280" aria-describedby="bio-hint">${esc(prof.bio)}</textarea><span class="hint" id="bio-hint">Up to 280 characters.</span></div>
       <p class="form-error" role="alert" hidden></p>
       <div class="gate__actions"><button class="btn btn--primary" type="submit">Save profile</button><button class="btn" type="button" data-signout>Sign out</button></div>
@@ -850,15 +920,22 @@ export async function settings(main) {
   </div>`;
   const form = $('form', main);
   const err = $('.form-error', main);
-  $('#handle', main).addEventListener('input', (e) => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''); });
+  let mine = prof.handle;
+  const linkEl = $('.username-link', main);
+  const uCheck = bindUsernameCheck($('#handle', main), $('#handle-status', main), {
+    mine: () => mine,
+    onChange: (st, v) => { linkEl.textContent = `${siteBase()}#/u/${HANDLE_RE.test(v) ? v : mine}`; },
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
     const handle = String(fd.get('handle') || '').trim();
-    if (!/^[a-z0-9_]{3,30}$/.test(handle)) { err.textContent = 'Handles use 3 to 30 lowercase letters, numbers or underscores.'; err.hidden = false; $('#handle', main).focus(); return; }
+    if (!HANDLE_RE.test(handle)) { err.textContent = `Usernames use ${HANDLE_RULE}`; err.hidden = false; $('#handle', main).focus(); return; }
+    if (handle !== mine && (await uCheck.ready()) === 'taken') { err.textContent = 'That username is taken. Try another one.'; err.hidden = false; $('#handle', main).focus(); return; }
     err.hidden = true;
     try {
-      await c.updateProfile({ handle, display_name: String(fd.get('display_name') || '').trim(), bio: String(fd.get('bio') || '').trim() });
+      const saved = await c.updateProfile({ handle, display_name: String(fd.get('display_name') || '').trim(), bio: String(fd.get('bio') || '').trim() });
+      mine = saved.handle;
       toast('Profile saved');
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   });

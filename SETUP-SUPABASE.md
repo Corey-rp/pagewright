@@ -82,6 +82,12 @@ It is safe for the publishable key to be visible in the website's code. The data
 3. Choose **Publish**, add a PDF, a few photos or a short video, and publish.
 4. Open the share link in a private window. It should open without signing in.
 
+## Updating an existing install: run 0002_originals.sql
+
+If you set Pagewright up before full-resolution originals were added, open the SQL Editor, paste the contents of `supabase/migrations/0002_originals.sql` and run it once. It only adds four nullable columns to `pagewright.pages` (`original_path`, `original_page`, `original_width`, `original_height`), is safe to run again, and changes nothing outside the `pagewright` schema. No new grants or bucket changes are needed: `pages` already has table-level insert and update for signed-in users, and the `pagewright-media` bucket already accepts JPEG, PNG, WebP, GIF, AVIF and PDF.
+
+Until you run it, the site keeps working: new uploads are published without originals (the reader and PDF downloads use the 2000px page images), and a warning appears in the browser console.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.
