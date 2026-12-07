@@ -1,5 +1,9 @@
-// Entry point: a tiny hash router. Routes: #/, #/explore, #/upload, #/doc/:id, #/read/:id[/page], #/embed/:id
+// Entry point: a tiny hash router plus the header's account menu.
+// Routes: #/, #/explore, #/upload, #/doc/:id, #/read/:id[/page], #/embed/:id,
+//         #/signin, #/me, #/settings, #/u/:handle
 import * as views from './views.js';
+import { cloudMode, cloud } from './data.js';
+import { esc, toast, $ } from './ui.js';
 
 const main = document.getElementById('main');
 let cleanup = null;
@@ -12,14 +16,21 @@ const routes = [
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2]), 'reader'],
   [/^#\/embed\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2], true), 'embed'],
+  [/^#\/signin\/new-password\/?$/, () => views.newPassword(main), 'signin'],
+  [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
+  [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
+  [/^#\/signin\/?$/, () => views.signin(main), 'signin'],
+  [/^#\/me\/?$/, () => views.me(main), 'me'],
+  [/^#\/settings\/?$/, () => views.settings(main), 'settings'],
+  [/^#\/u\/([\w]+)\/?$/, (m) => views.profile(main, m[1]), ''],
 ];
 
-async function router() {
+async function router(force = false) {
   const hash = location.hash;
   // In-page anchors such as the skip link (#main) are not routes.
   if (hash && !hash.startsWith('#/') && lastRoute !== null) return;
   const route = hash.startsWith('#/') ? hash : '#/';
-  if (route === lastRoute) return;
+  if (route === lastRoute && !force) return;
   lastRoute = route;
 
   if (typeof cleanup === 'function') cleanup();
@@ -38,6 +49,7 @@ async function router() {
     if (a.dataset.nav === mode) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
+  closeMenu();
   window.scrollTo(0, 0);
 
   try {
@@ -49,6 +61,68 @@ async function router() {
   if (mode !== 'reader' && mode !== 'embed') main.focus({ preventScroll: true });
 }
 
+// ------------------------------------------------------------------ header account area
+const account = $('#account');
+
+function closeMenu() {
+  const btn = $('.account__btn', account || document);
+  const menu = $('.account__menu', account || document);
+  if (!btn || !menu) return;
+  btn.setAttribute('aria-expanded', 'false');
+  menu.hidden = true;
+}
+
+function renderAccount(user) {
+  if (!account) return;
+  if (!cloudMode) { account.innerHTML = ''; return; }
+  if (!user) {
+    account.innerHTML = '<a href="#/signin" data-nav="signin">Sign in</a>';
+    return;
+  }
+  const name = user.profile?.display_name || user.profile?.handle || user.email || '?';
+  account.innerHTML = `
+    <button class="account__btn avatar" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="account-menu" title="${esc(name)}">
+      <span aria-hidden="true">${esc(name.trim().charAt(0).toUpperCase())}</span><span class="vh">Account menu for ${esc(name)}</span>
+    </button>
+    <div class="account__menu" id="account-menu" hidden>
+      <p class="account__who"><strong>${esc(name)}</strong>${user.profile?.handle ? `<span>@${esc(user.profile.handle)}</span>` : ''}</p>
+      <a href="#/me">My publications</a>
+      ${user.profile?.handle ? `<a href="#/u/${esc(user.profile.handle)}">Public profile</a>` : ''}
+      <a href="#/settings">Profile settings</a>
+      <button type="button" data-signout>Sign out</button>
+    </div>`;
+}
+
+if (account) {
+  account.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.account__btn');
+    if (btn) {
+      const menu = $('.account__menu', account);
+      const open = menu.hidden;
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      if (open) $('a, button', menu)?.focus();
+      return;
+    }
+    if (e.target.closest('[data-signout]')) {
+      closeMenu();
+      await (await cloud()).signOut();
+      toast('Signed out');
+      location.hash = '#/';
+    }
+  });
+  document.addEventListener('click', (e) => { if (!account.contains(e.target)) closeMenu(); });
+  account.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeMenu(); $('.account__btn', account)?.focus(); }
+  });
+}
+
+// Footer copy depends on where publications are stored.
+const footerNote = $('#footer-note');
+if (footerNote && cloudMode) {
+  footerNote.textContent = 'An open flipbook publisher. Pages are prepared in your browser and published to the shelf, where anyone can read them. Only you can edit or delete yours.';
+}
+
 // replaceState (used by the reader to remember the page) does not fire hashchange, so
 // lastRoute is compared on the route prefix to avoid remounting the reader.
 window.addEventListener('hashchange', () => {
@@ -58,4 +132,30 @@ window.addEventListener('hashchange', () => {
   if (sameReader && /^#\/read\//.test(next) && next.startsWith(`#/read/${sameReader}`)) return;
   router();
 });
-router();
+
+async function start() {
+  if (cloudMode) {
+    try {
+      const c = await cloud();
+      const { authError } = await c.init();
+      renderAccount(c.getUser());
+      c.onAuthChange((user) => {
+        renderAccount(user);
+        // Views that depend on who is signed in are redrawn.
+        if (/^#\/(upload|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
+      });
+      if (authError) toast(`Sign-in failed: ${authError}`);
+      if (c.getUser()) {
+        const back = views.takeReturn();
+        if (back && (!location.hash || location.hash === '#/' || location.hash === '#')) location.hash = back;
+      }
+    } catch (err) {
+      console.error(err);
+      toast('Could not reach the publishing service. Showing samples only.');
+    }
+  } else {
+    renderAccount(null);
+  }
+  router();
+}
+start();

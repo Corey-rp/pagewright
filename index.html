@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pagewright: PDFs that turn their own pages</title>
-  <meta name="description" content="Pagewright turns any PDF into a page-turning flipbook you can share, embed and read like print. Free, static and private: your files stay in your browser.">
+  <meta name="description" content="Pagewright turns PDFs, photos and video into page-turning flipbooks you can share, embed and read like print.">
   <meta name="theme-color" content="#F5F1E8">
   <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +21,8 @@
       <a class="wordmark" href="#/" aria-label="Pagewright home">Pagewright</a>
       <nav class="site-nav" aria-label="Main">
         <a href="#/explore" data-nav="explore">Explore</a>
-        <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish a PDF</a>
+        <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish</a>
+        <div class="account" id="account"></div>
       </nav>
     </div>
   </header>
@@ -34,13 +35,13 @@
     <div class="site-footer__inner">
       <div class="site-footer__brand">
         <p class="wordmark wordmark--footer">Pagewright</p>
-        <p>An open, static flipbook publisher. PDFs you upload are rendered and stored in your own browser; nothing is sent to a server.</p>
+        <p id="footer-note">An open, static flipbook publisher. Files you add are prepared and stored in your own browser; nothing is sent to a server.</p>
       </div>
       <nav class="site-footer__nav" aria-label="Footer">
         <h2 class="footer-heading">Read</h2>
         <ul>
           <li><a href="#/explore">Explore the shelf</a></li>
-          <li><a href="#/upload">Publish a PDF</a></li>
+          <li><a href="#/upload">Publish</a></li>
         </ul>
       </nav>
       <div class="site-footer__credits">
@@ -52,7 +53,7 @@
         </ul>
         <p class="footer-small">All via Unsplash. Photographers for the sample publications are credited on each publication page.</p>
       </div>
-      <p class="site-footer__legal">Page turning by <a href="https://github.com/Nodlik/StPageFlip" rel="noopener">StPageFlip</a> (MIT). PDF rendering by <a href="https://mozilla.github.io/pdf.js/" rel="noopener">PDF.js</a> (Apache 2.0).</p>
+      <p class="site-footer__legal">Page turning by <a href="https://github.com/Nodlik/StPageFlip" rel="noopener">StPageFlip</a> (MIT). PDF rendering by <a href="https://mozilla.github.io/pdf.js/" rel="noopener">PDF.js</a> (Apache 2.0). Accounts and storage by <a href="https://supabase.com" rel="noopener">Supabase</a> (supabase-js, MIT).</p>
     </div>
   </footer>
 

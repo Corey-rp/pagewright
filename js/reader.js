@@ -1,10 +1,15 @@
-// The flipbook reader: pdf.js renders pages lazily, StPageFlip turns them.
+// The flipbook reader: StPageFlip turns the pages. Pages come from one of two sources:
+//   format 'pdf'   (samples, older local uploads): pdf.js renders each page lazily
+//   format 'media' (new uploads, cloud): each page is an image or a video
+// Video pages show a poster and play button, play inline with controls, pause when their page
+// turns away, and keep pointer events from reaching page-flip so the controls never turn a page.
 import { PageFlip } from '../vendor/page-flip/page-flip.module.js';
 import { openPdf, renderPage, getOutline, canvasToBlob } from './pdf.js';
 import { icon, esc, siteBase, prefersReducedMotion, $, $$ } from './ui.js';
 import { isSoundOn, setSound, whoosh } from './sound.js';
 import { openShareDialog } from './share.js';
-import { addView, getThumbs, getPdfSource, triggerDownload } from './store.js';
+import { addView, getThumbs, getPdfSource, getPages, triggerDownload, canDownload } from './data.js';
+import { formatDuration } from './media.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
 const MIN_PAGE_W = 240; // the book shows single pages when it is narrower than 2x this
@@ -42,29 +47,43 @@ export class Reader {
     this.bindUi();
     try {
       this.status('Opening publication');
-      const source = await getPdfSource(this.pub);
-      const { pdf, task } = await openPdf(source, (p) => this.status(`Loading ${Math.round(p * 100)}%`));
-      this.task = task;
-      if (this.destroyed) { task.destroy(); return; }
-      this.pdf = pdf;
-      this.n = pdf.numPages;
-      const first = await pdf.getPage(1);
-      const vp = first.getViewport({ scale: 1 });
-      this.aspect = vp.width / vp.height;
+      if (this.pub.format === 'media') {
+        const { pages, revoke } = await getPages(this.pub);
+        this.revokeMedia = revoke;
+        if (this.destroyed) { revoke(); return; }
+        if (!pages.length) throw new Error('This publication has no pages.');
+        this.media = pages;
+        this.n = pages.length;
+        const f = pages.find((p) => p.width && p.height);
+        this.aspect = f ? f.width / f.height : 595 / 842;
+        this.thumbUrls = pages.map((p) => p.thumb || p.poster || '');
+      } else {
+        const source = await getPdfSource(this.pub);
+        const { pdf, task } = await openPdf(source, (p) => this.status(`Loading ${Math.round(p * 100)}%`));
+        this.task = task;
+        if (this.destroyed) { task.destroy(); return; }
+        this.pdf = pdf;
+        this.n = pdf.numPages;
+        const first = await pdf.getPage(1);
+        const vp = first.getViewport({ scale: 1 });
+        this.aspect = vp.width / vp.height;
+        const stored = await getThumbs(this.pub);
+        if (stored?.length === this.n) this.thumbUrls = stored.map((b) => URL.createObjectURL(b));
+        this.ownThumbUrls = true;
+      }
       this.root.style.setProperty('--page-aspect', String(this.aspect));
-
-      const stored = await getThumbs(this.pub);
-      if (stored?.length === this.n) this.thumbUrls = stored.map((b) => URL.createObjectURL(b));
       if (this.destroyed) return;
 
+      // Set the slider range before createFlip(), which jumps to a deep-linked page and calls
+      // onPage(); otherwise the value is clamped to the old max of 1.
+      this.els.slider.max = String(this.n);
+      this.els.slider.disabled = false;
       this.buildPages();
       this.layout();
       this.createFlip();
       this.status(null);
-      this.els.slider.max = String(this.n);
-      this.els.slider.disabled = false;
-      addView(this.pub.id);
-      getOutline(pdf).then((items) => !this.destroyed && this.setupToc(items));
+      addView(this.pub).catch(() => {});
+      if (this.pdf) getOutline(this.pdf).then((items) => !this.destroyed && this.setupToc(items));
       this.root.focus({ preventScroll: true });
     } catch (err) {
       if (this.destroyed) return;
@@ -81,7 +100,9 @@ export class Reader {
     this.jobs.clear();
     this.thumbObserver?.disconnect();
     try { this.flip?.destroy(); } catch { /* already detached */ }
-    this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
+    if (this.ownThumbUrls) this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
+    this.pageEls?.forEach((_, i) => this.releaseVideo(i));
+    this.revokeMedia?.();
     this.pageEls?.forEach((el) => $$('canvas', el).forEach((c) => { c.width = 0; c.height = 0; }));
     this.task?.destroy();
     if (fsElement() === this.root) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
@@ -97,7 +118,7 @@ export class Reader {
     const p = this.pub;
     const docUrl = `${siteBase()}#/doc/${p.id}`;
     const canShare = p.allowShare !== false;
-    const canDownload = p.allowDownload !== false;
+    const allowDownload = canDownload(p);
     const btn = (name, label, ico, extra = '', cls = '') => `<button class="icon-btn ${cls}" type="button" data-act="${name}" aria-label="${label}" title="${label}" ${extra}>${icon(ico)}</button>`;
     this.host.innerHTML = `
     <div class="reader ${this.embed ? 'reader--embed' : ''}" tabindex="-1" role="region" aria-label="Reader: ${esc(p.title)}">
@@ -110,7 +131,7 @@ export class Reader {
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
           ${btn('thumbs', 'Page overview', 'grid', 'aria-expanded="false"')}
           ${canShare ? btn('share', 'Share', 'share') : ''}
-          ${canDownload ? btn('download', 'Download PDF', 'download') : ''}
+          ${allowDownload ? btn('download', p.format === 'pdf' ? 'Download PDF' : 'Download original', 'download') : ''}
           ${this.embed ? '' : btn('sound', 'Page-turn sound', this.soundOn ? 'sound-on' : 'sound-off', `aria-pressed="${this.soundOn}"`, 'hide-sm')}
           ${fsEnabled() ? btn('fullscreen', 'Enter full screen', 'expand') : ''}
         </div>
@@ -172,12 +193,22 @@ export class Reader {
     for (let i = 0; i < this.n; i++) {
       const page = document.createElement('div');
       page.className = 'pw-page';
-      page.setAttribute('role', 'img');
-      page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
       const sheet = document.createElement('div');
       sheet.className = 'pw-sheet';
       sheet.innerHTML = `<span class="pw-num" aria-hidden="true">${i + 1}</span>`;
-      if (this.thumbUrls[i]) {
+      const m = this.media?.[i];
+      if (m?.type === 'video') {
+        page.classList.add('pw-page--video');
+        page.setAttribute('role', 'group');
+        page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: video${m.duration ? `, ${formatDuration(m.duration)}` : ''}`);
+        sheet.append(this.videoBox(i, m));
+      } else {
+        page.setAttribute('role', 'img');
+        page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
+      }
+      if (m?.type === 'video') {
+        // poster is part of the video box
+      } else if (this.thumbUrls[i]) {
         const img = new Image();
         img.className = 'pw-thumb';
         img.alt = '';
@@ -188,6 +219,82 @@ export class Reader {
       this.pageEls.push(page);
       this.rendered[i] = 0;
     }
+  }
+
+  // ---------------------------------------------------------------- video pages
+  videoBox(i, m) {
+    const box = document.createElement('div');
+    box.className = 'pw-media';
+    const ar = m.width && m.height ? m.width / m.height : 16 / 9;
+    box.style.setProperty('--ar', String(ar));
+    box.innerHTML = `
+      ${m.poster ? `<img class="pw-poster" src="${esc(m.poster)}" alt="" draggable="false">` : ''}
+      <button class="pw-play" type="button" data-page="${i}" aria-label="Play video on page ${i + 1}${m.duration ? ` (${formatDuration(m.duration)})` : ''}">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l11-6.5z"/></svg>
+      </button>
+      ${m.duration ? `<span class="pw-duration" aria-hidden="true">${formatDuration(m.duration)}</span>` : ''}`;
+    // Keep page-flip from seeing presses on the video, its controls or the play button, so
+    // seeking, volume and play never start a page turn.
+    for (const type of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click', 'dblclick']) {
+      box.addEventListener(type, (e) => {
+        e.stopPropagation();
+        if (type === 'click' && e.target.closest('.pw-play')) this.playVideo(i);
+      }, { passive: true });
+    }
+    return box;
+  }
+
+  attachVideo(i) {
+    const m = this.media[i];
+    const box = $('.pw-media', this.pageEls[i]);
+    if (!box || $('video', box)) return $('video', box);
+    const v = document.createElement('video');
+    v.className = 'pw-video';
+    v.playsInline = true;
+    v.preload = 'metadata';
+    if (m.poster) v.poster = m.poster;
+    v.src = m.src;
+    v.setAttribute('aria-label', `Video on page ${i + 1}`);
+    v.addEventListener('play', () => box.classList.add('is-playing'));
+    v.addEventListener('error', () => {
+      if (!v.getAttribute('src')) return;
+      box.classList.add('is-error');
+      const note = document.createElement('p');
+      note.className = 'pw-video-error';
+      note.textContent = 'This browser cannot play this video format.';
+      box.append(note);
+    }, { once: true });
+    box.prepend(v);
+    return v;
+  }
+
+  playVideo(i) {
+    const v = this.attachVideo(i);
+    if (!v) return;
+    v.controls = true;
+    v.closest('.pw-media').classList.add('is-started');
+    v.play().catch(() => { /* blocked or unsupported; controls stay visible */ });
+    v.focus({ preventScroll: true });
+  }
+
+  releaseVideo(i) {
+    const box = this.pageEls?.[i] && $('.pw-media', this.pageEls[i]);
+    const v = box && $('video', box);
+    if (!v) return;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    v.remove();
+    box.classList.remove('is-started', 'is-playing', 'is-error');
+    $('.pw-video-error', box)?.remove();
+  }
+
+  pauseHiddenVideos(a, b) {
+    this.media?.forEach((m, i) => {
+      if (m.type !== 'video' || i === a || i === b) return;
+      const v = $('video', this.pageEls[i]);
+      if (v && !v.paused) v.pause();
+    });
   }
 
   // ---------------------------------------------------------------- page-flip
@@ -219,6 +326,7 @@ export class Reader {
     this.flip.on('changeOrientation', () => this.onPage(this.flip.getCurrentPageIndex()));
     this.flip.on('changeState', (e) => {
       if (e.data === 'flipping' && this.flipState !== 'flipping' && this.soundOn) whoosh();
+      if (e.data === 'flipping' || e.data === 'user_fold') this.pauseHiddenVideos(-1, -1);
       this.flipState = e.data;
     });
     this.onPage(this.flip.getCurrentPageIndex());
@@ -280,6 +388,7 @@ export class Reader {
       t.setAttribute('aria-current', String(i === a || i === b));
     });
     if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${a + 1}`);
+    this.pauseHiddenVideos(a, b);
     this.schedule();
   }
 
@@ -296,6 +405,7 @@ export class Reader {
   }
 
   renderVisible() {
+    if (this.media && !this.destroyed) { this.renderMedia(); return; }
     if (!this.pdf || this.destroyed) return;
     const [a, b] = this.spread(this.current);
     const last = b ?? a;
@@ -336,6 +446,37 @@ export class Reader {
           if (this.jobs.get(p) === job) this.jobs.delete(p);
           if (!this.destroyed) this.pump();
         });
+    }
+  }
+
+  /** Media pages: load full images and attach video sources only near the current spread. */
+  renderMedia() {
+    const [a, b] = this.spread(this.current);
+    const last = b ?? a;
+    const ahead = this.landscape ? 4 : 2;
+    const videoAhead = this.landscape ? 2 : 1;
+    const keep = 8;
+    for (let p = 0; p < this.n; p++) {
+      const m = this.media[p];
+      const sheet = this.pageEls[p].firstElementChild;
+      if (m.type === 'video') {
+        if (p >= a - videoAhead && p <= last + videoAhead) this.attachVideo(p);
+        else this.releaseVideo(p);
+        continue;
+      }
+      const near = p >= a - ahead && p <= last + ahead;
+      const full = $('img.pw-full', sheet);
+      if (near && !full && m.src) {
+        const img = new Image();
+        img.className = 'pw-full';
+        img.alt = '';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.src = m.src;
+        sheet.append(img);
+      } else if (!near && full && (p < a - keep || p > last + keep)) {
+        full.remove();
+      }
     }
   }
 
@@ -398,7 +539,7 @@ export class Reader {
   }
 
   buildThumbs() {
-    if (!this.pdf) return;
+    if (!this.n) return;
     const grid = $('.thumbs', this.els.thumbsPanel);
     if (!grid.childElementCount) {
       grid.innerHTML = Array.from({ length: this.n }, (_, i) => `
@@ -406,7 +547,7 @@ export class Reader {
           <span class="thumb__img">${this.thumbUrls[i] ? `<img src="${this.thumbUrls[i]}" alt="" loading="lazy">` : ''}</span>
           <span>${i + 1}</span>
         </button>`).join('');
-      if (this.thumbUrls.filter(Boolean).length < this.n) {
+      if (this.pdf && this.thumbUrls.filter(Boolean).length < this.n) {
         this.thumbObserver = new IntersectionObserver((entries) => {
           for (const e of entries) {
             if (!e.isIntersecting) continue;
@@ -508,7 +649,7 @@ export class Reader {
 
     this.on(window, 'keydown', (e) => {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
-      if (e.target.closest?.('input, textarea, select, dialog, [contenteditable="true"]')) return;
+      if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, [contenteditable="true"]')) return;
       switch (e.key) {
         case 'ArrowLeft': case 'PageUp': this.flip?.flipPrev(); break;
         case 'ArrowRight': case 'PageDown': this.flip?.flipNext(); break;

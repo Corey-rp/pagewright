@@ -1,0 +1,114 @@
+# Connecting Pagewright to Supabase
+
+Without Supabase, Pagewright runs in **local-only mode**. Publications are saved in the visitor's own browser, so a share link only works on the device that made it. Connecting a Supabase project switches on **cloud mode**:
+
+- People sign in with a link sent to their email. There are no passwords.
+- Published flipbooks and videos can be read by anyone, through share links and embeds.
+- Each person can edit and delete only their own publications.
+
+Pagewright is built to share a Supabase project with another app. Everything it creates has its own name:
+
+- a database schema called `pagewright`
+- a storage bucket called `pagewright-media`
+- four storage policies whose names start with `pagewright_`
+
+It does not touch the `public` schema, `auth` tables, other buckets or your other app's migrations. `supabase/rollback.sql` removes all of it again.
+
+You need about 15 minutes. No programming is needed. You will copy and paste.
+
+---
+
+## 1. Choose or create a project
+
+- **Already have a project for another app?** Use it. Open it at [supabase.com/dashboard](https://supabase.com/dashboard).
+- **Starting fresh?** Sign in at [supabase.com](https://supabase.com) and choose **New project**. Pick any name and region, save the database password somewhere safe, and wait about two minutes for it to start. The free plan is enough.
+
+## 2. Run the database setup (SQL Editor)
+
+1. In the left sidebar, open **SQL Editor** and choose **New query**.
+2. On your computer, open `supabase/migrations/0001_init.sql` from this project in a text editor such as Notepad. Select everything and copy it.
+3. Paste it into the SQL Editor and click **Run**.
+4. You should see "Success. No rows returned". Running it again does no harm.
+
+> **Use the SQL Editor, not `supabase db push`, if the project is shared.** `db push` compares the project's migration history with the `supabase/migrations` folder on your computer. Your other app has its own history, so the push could fail, or it could try to change things that belong to that app. If Pagewright has a project to itself, `npx supabase login`, `npx supabase link --project-ref <your-ref>` and `npx supabase db push` also work.
+
+## 3. Expose the `pagewright` schema to the API
+
+The website reads Pagewright's tables through Supabase's Data API, which only serves schemas you list.
+
+1. Open **Project Settings > API** (it may be called **Data API**).
+2. Under **Exposed schemas**, *add* `pagewright`. Keep the schemas already listed, for example `public` and `graphql_public`, because your other app may need them.
+3. Click **Save**.
+
+If you skip this step, the site shows the samples and nothing else, and the browser console says the schema is not exposed.
+
+## 4. Allow the sign-in links to return to Pagewright
+
+Auth settings and email templates are shared with your other app, so only **add** to them.
+
+1. Open **Authentication > URL Configuration**.
+2. **Do not change the Site URL.** Your other app relies on it.
+3. Under **Redirect URLs**, click **Add URL** and add both of these:
+   - `https://corey-rp.github.io/pagewright/`
+   - `http://localhost:5173` (for testing on your own computer)
+4. Save.
+
+Pagewright tells Supabase exactly where to send people back to after they click the email link, using the page they signed in from. That is why the Site URL can stay as it is. Sign-in links use Supabase's default template ("Magic Link"). If your other app has customised that template, Pagewright's emails will use the customised version. The link in it still works, as long as the template keeps `{{ .ConfirmationURL }}`.
+
+The link must be opened **in the same browser** where the person asked for it. Pagewright uses the secure PKCE sign-in method, which checks this.
+
+## 5. Copy the project address and public key into Pagewright
+
+1. Open **Project Settings > API** (or **API Keys**).
+2. Copy the **Project URL**. It looks like `https://abcdefghijkl.supabase.co`.
+3. Copy the **publishable** key, which starts with `sb_publishable_`. On older projects, copy the **anon public** key instead.
+   **Never** use the `service_role` or **secret** key. It bypasses every security rule, and Pagewright does not need it.
+4. Open `js/config.js` and fill in the two values:
+
+   ```js
+   export const SUPABASE_URL = 'https://abcdefghijkl.supabase.co';
+   export const SUPABASE_ANON_KEY = 'sb_publishable_...';
+   ```
+
+   Leave `SUPABASE_SCHEMA = 'pagewright'` and `SUPABASE_BUCKET = 'pagewright-media'` as they are.
+5. Commit and push. GitHub Pages republishes the site in a minute or two.
+
+It is safe for the publishable key to be visible in the website's code. The database rules created in step 2 decide what it can do.
+
+## 6. Test it
+
+1. Open https://corey-rp.github.io/pagewright/ and choose **Sign in** (top right).
+2. Enter your email, open the link you receive **in the same browser**, and you are signed back in. Your initial appears in the header.
+3. Choose **Publish**, add a PDF, a few photos or a short video, and publish.
+4. Open the share link in a private window. It should open without signing in.
+
+## Limits on the free plan
+
+- **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.
+- **1 GB of storage in total** for the whole project, shared with your other app. A 20-page PDF typically takes 2 to 6 MB once published. Videos take their full size.
+- **Sign-in emails are rate limited.** Supabase's built-in mailer sends only a few emails per hour per project, and it is meant for testing. If people report that the link never arrived, connect your own email provider under **Authentication > Emails > SMTP Settings** (Resend, Postmark, Brevo and others have free tiers). Your other app shares this limit.
+- Free projects **pause after a week without activity**. Open the dashboard and choose **Restore** to wake one up.
+
+## Video formats
+
+MP4 (H.264) plays in every browser. WebM plays everywhere except some older iPhones. MOV files from iPhones often use HEVC, which many browsers on Windows and Android cannot play. Pagewright warns you when your own browser cannot preview a file. HEIC photos are not accepted: convert them to JPEG first.
+
+## Removing Pagewright from the project
+
+1. **Storage > pagewright-media > Empty bucket.** Supabase does not allow deleting stored files with SQL.
+2. In the **SQL Editor**, paste and run `supabase/rollback.sql`. It drops the `pagewright` schema (all publications, pages and profiles) and its four storage policies.
+3. **Storage > pagewright-media > Delete bucket.** Newer Supabase projects block deleting buckets with SQL, so the script leaves the bucket and prints a notice; delete it from the Storage page.
+4. Remove `pagewright` from **Exposed schemas**, and remove the two Pagewright **Redirect URLs**.
+5. Empty the values in `js/config.js` to return the site to local-only mode.
+
+Nothing belonging to your other app is affected.
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| Only the samples appear, and the console says the schema "must be one of the following" | Step 3: add `pagewright` to Exposed schemas. |
+| The email link opens the other app's site | Step 4: the Pagewright URL is missing from Redirect URLs. |
+| "Sign-in failed: ... code verifier" | The link was opened in a different browser. Request a new link and open it in the same one. |
+| "Too many sign-in emails" | The built-in mailer's limit was reached. Wait, or set up SMTP. |
+| Upload fails with "row-level security" | Run the whole migration again (step 2), then sign out and back in. |

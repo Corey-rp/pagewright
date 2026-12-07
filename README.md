@@ -1,18 +1,26 @@
 # Pagewright
 
-Pagewright is a static flipbook publisher. It turns PDFs into page-turning publications you can read, share and embed. It has no backend and no build step: plain HTML, CSS and ES modules, deployable to GitHub Pages.
+Pagewright is a static flipbook publisher. It turns PDFs, photos and videos into page-turning publications you can read, share and embed. There is no build step: plain HTML, CSS and ES modules, deployable to GitHub Pages.
+
+It runs in one of two modes, set in `js/config.js`:
+
+- **Local-only mode** (the default, with the config empty): publications are prepared and stored in the visitor's browser (IndexedDB). A small notice on the Publish page says so.
+- **Cloud mode** (Supabase URL and publishable/anon key filled in): sign-in by email magic link, publications stored in Supabase, and share and embed links that work for everyone. Reading is public. Each user edits and deletes only their own publications and has a publisher profile. See **[SETUP-SUPABASE.md](SETUP-SUPABASE.md)**. Pagewright keeps everything in its own `pagewright` schema and `pagewright-media` bucket, so it can share a Supabase project with another app.
 
 ## Features
 
 - **Home**: photo-led hero, a shelf of featured publications, a "how it works" section, and photo credits in the footer.
-- **Explore** (`#/explore`): every bundled sample plus your local uploads, with search (title, description, publisher) and category chips.
-- **Publish** (`#/upload`): drag and drop a PDF or pick one, add a title, description, category and publisher, and choose whether to allow download and sharing. PDF.js renders a cover and a thumbnail of every page while a progress bar shows how far it has got. Everything is saved in IndexedDB.
-- **Publication page** (`#/doc/:id`): cover, title, publisher, date, page count, a view count for this device, description, Read, Download (if allowed), Delete (local uploads only, after a confirmation), and a share panel with copy link, iframe embed code and X / Facebook / LinkedIn / email links.
+- **Explore** (`#/explore`): published cloud publications (newest first), local uploads and the bundled samples, with search over titles and descriptions, and category chips.
+- **Publish** (`#/upload`, sign-in required in cloud mode): add several files at once, of mixed types: PDF, JPEG, PNG, WebP, GIF, AVIF, MP4, WebM and MOV. HEIC photos get a "convert to JPEG first" message. In the browser, each PDF page becomes a WebP image (2000px long edge, quality 0.85) with a 360px thumbnail. Photos are resized to the same limits; small GIFs are kept as they are so they still animate. Videos are uploaded unchanged, with a poster frame and the duration read in the browser. Reorder pages by dragging, or with the up and down buttons (keyboard accessible). A single video can be published as a **standalone video** or as a one-page flipbook. Uploads show progress for each page and overall. In cloud mode the row is created as a draft, the files are uploaded, then it is marked published. If anything fails, the uploaded files and the draft are removed. The per-file limit is `MAX_FILE_BYTES` (50 MB, the Supabase free-tier limit).
+- **Publication page** (`#/doc/:id`): cover, title, publisher (linking to their profile in cloud mode), date, page count, views, description, Read or Watch, Download of the original PDF or video (if allowed), Edit and Delete for the owner, and a share panel with a copy link, iframe embed code and X / Facebook / LinkedIn / email links. Cloud views are counted in the database, once per browser session per publication.
+- **Accounts** (cloud mode): `#/signin` (email magic link), `#/me` (your publications: edit the title, description, category and toggles, or delete), `#/settings` (display name, unique handle, short bio, sign out), `#/u/:handle` (a publisher's profile and publications). The header shows **Sign in**, or your initial with a menu.
 - **Reader** (`#/read/:id`, optionally `#/read/:id/:page`): page turns with a realistic curl (StPageFlip). The cover is shown alone, then two-page spreads on wide screens and single pages on narrow ones. You can turn pages by dragging a corner, clicking a page, swiping, or with the keyboard (Left/Right, PageUp/PageDown, Home, End, +/-, 0, Esc). The toolbar has a page counter, a slider to jump to any page, a page overview grid, zoom with drag-to-pan, full screen, share, download, a table of contents taken from the PDF outline, and an optional page-turn sound made with WebAudio. Pages render lazily at a resolution that matches devicePixelRatio and zoom. Bitmaps far from the current spread are released, so long PDFs stay light.
+- **Media pages**: flipbook pages can be images or videos. A video page shows its poster with a play button and plays inline with controls. It pauses when the page turns away. Presses on the video never start a page turn. The video source loads only when the page is near the one you are on.
+- **Standalone videos** (kind `video`): `#/read/:id` and `#/embed/:id` show a clean player in the same chrome.
 - **Embed** (`#/embed/:id`): the reader with minimal chrome, for iframes.
 - Works at phone and desktop widths. It uses semantic landmarks, visible focus styles and labelled icon buttons. With `prefers-reduced-motion`, page turns are faster and other animations are switched off.
 
-**Note:** uploads stay in the browser that made them. A share link to a local upload works only on that device. To publish a PDF for everyone, add it to `samples/` (see below).
+**Note:** in local-only mode, uploads stay in the browser that made them. To share with everyone, connect Supabase (see SETUP-SUPABASE.md) or add a PDF to `samples/` (see below). Publications uploaded before the media update (single PDFs) still open with PDF.js.
 
 ## Run locally
 
@@ -56,14 +64,20 @@ node check-samples.mjs    # parses each PDF with pdf.js, checks page counts, ren
 ```
 index.html        app shell (header, main, footer with credits)
 css/styles.css    all styles
-js/app.js         hash router
-js/views.js       home, explore, upload, publication page, reader/embed mounting
-js/reader.js      flipbook reader (page-flip + pdf.js, lazy rendering, zoom, panels)
+js/config.js      Supabase URL / publishable key (empty = local-only), schema, bucket, file limits
+js/app.js         hash router and header account menu
+js/views.js       home, explore, upload, publication page, sign-in, my publications, settings, profiles
+js/reader.js      flipbook reader (page-flip; PDF or image/video pages, lazy loading, zoom, panels)
+js/player.js      standalone video player view
+js/media.js       in-browser processing: PDF/image to WebP, video poster and duration
+js/data.js        mode switch: one data API over store.js and cloud.js
+js/cloud.js       Supabase data layer (auth, profiles, publications, uploads with progress)
 js/pdf.js         pdf.js loader and render helpers
 js/store.js       samples manifest + IndexedDB storage + view counts
 js/share.js       share panel and dialog
 js/sound.js       WebAudio page-turn sound
-vendor/           page-flip 2.0.7, pdfjs-dist 6.5.438 (legacy build) with licences
+vendor/           page-flip 2.0.7, pdfjs-dist 6.5.438 (legacy build), supabase-js 2.120.0 (UMD) with licences
+supabase/         migrations/0001_init.sql (schema, RLS, storage) and rollback.sql
 samples/          bundled sample PDFs, covers and manifest
 images/           site and sample photography
 tools/            offline scripts used to build the samples
@@ -73,6 +87,7 @@ tools/            offline scripts used to build the samples
 
 - [StPageFlip / page-flip](https://github.com/Nodlik/StPageFlip) 2.0.7, MIT. See `vendor/page-flip/LICENSE`.
 - [PDF.js / pdfjs-dist](https://github.com/mozilla/pdf.js) 6.5.438, Apache 2.0. See `vendor/pdfjs/LICENSE`. Bundled fonts and decoders carry their own `LICENSE_*` files.
+- [supabase-js](https://github.com/supabase/supabase-js) 2.120.0, MIT. See `vendor/supabase/LICENSE`. It is loaded only in cloud mode.
 - Fonts: Fraunces and Inter, loaded from Google Fonts (SIL Open Font License).
 - Photography from [Unsplash](https://unsplash.com) under the Unsplash License:
   - Site: freestocks, Esra Afşar, Katya Azimova.

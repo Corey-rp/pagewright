@@ -45,7 +45,7 @@ export function shareMarkup(pub, { headingTag = 'h2', withHeading = true } = {})
         ${social.map((s) => `<a class="btn btn--small" href="${esc(s.href)}" target="_blank" rel="noopener">${s.name}</a>`).join('')}
       </div>
     </div>
-    ${pub.source === 'local' ? `<p class="share__note">This publication lives in this browser only, so the link opens it on this device. To share it with everyone, add the PDF to the site's samples folder (see the README) and redeploy.</p>` : ''}
+    ${pub.source === 'local' ? `<p class="share__note">This publication lives in this browser only, so the link opens it on this device. To share it with everyone, connect the site to Supabase (see SETUP-SUPABASE.md) and publish it again, or add a PDF to the site's samples folder (see the README).</p>` : ''}
   </section>`;
 }
 

@@ -1,0 +1,112 @@
+// One data API for the views, whatever the mode:
+//   local mode (js/config.js empty): bundled samples + this browser's IndexedDB (store.js)
+//   cloud mode (config filled):      bundled samples + Supabase (cloud.js) + any older local uploads
+import { SUPABASE_URL, SUPABASE_ANON_KEY, MAX_FILE_BYTES, MAX_LOCAL_FILE_BYTES } from './config.js';
+import * as store from './store.js';
+
+export const cloudMode = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+export const maxFileBytes = cloudMode ? MAX_FILE_BYTES : MAX_LOCAL_FILE_BYTES;
+export const { CATEGORIES, getSamples } = store;
+
+let cloudMod = null;
+/** Loads cloud.js (and supabase-js) on demand. Resolves to the module, or null in local mode. */
+export async function cloud() {
+  if (!cloudMode) return null;
+  if (!cloudMod) {
+    cloudMod = await import('./cloud.js');
+    await cloudMod.init();
+  }
+  return cloudMod;
+}
+
+// ------------------------------------------------------------------ auth (cloud mode only)
+export async function getUser() { return (await cloud())?.getUser() || null; }
+
+const q = (s) => String(s || '').toLowerCase();
+const matches = (p, text, cat) => (!cat || cat === 'All' || p.category === cat)
+  && (!text || `${p.title} ${p.description} ${p.publisher}`.toLowerCase().includes(text));
+
+/**
+ * Every publication a visitor can see, newest cloud first, then this browser's uploads, then
+ * the bundled samples. `q` searches title and description, `category` filters.
+ */
+export async function getAllPubs({ q: text = '', category = '' } = {}) {
+  const t = q(text).trim();
+  const [samples, local, remote] = await Promise.all([
+    store.getSamples(),
+    store.getLocalPubs(),
+    cloudMode ? cloud().then((c) => c.listPubs({ q: t, category })).catch((err) => { console.warn(err); return []; }) : [],
+  ]);
+  return [...remote, ...local.filter((p) => matches(p, t, category)), ...samples.filter((p) => matches(p, t, category))];
+}
+
+export async function getPub(id) {
+  const samples = await store.getSamples();
+  const s = samples.find((p) => p.id === id);
+  if (s) return s;
+  if (cloudMode) {
+    const c = await cloud();
+    if (c.isCloudId(id)) return c.getPub(id);
+  }
+  return store.getPub(id);
+}
+
+/** Pages for a 'media' publication: { pages: [{ type, src, thumb, poster, width, height, duration }], revoke } */
+export async function getPages(pub) {
+  if (pub.source === 'cloud') return { pages: await (await cloud()).getPages(pub), revoke() {} };
+  return store.getLocalPages(pub);
+}
+
+/** Counts a read. Cloud: once per session per id, in the database. Others: on this device. */
+export async function addView(pub) {
+  if (pub.source === 'cloud') return (await cloud()).addView(pub.id);
+  return store.addView(pub.id);
+}
+
+export const viewCount = (pub) => (pub.source === 'cloud' ? pub.views : store.getViews(pub.id));
+
+export async function deletePub(pub) {
+  if (pub.source === 'cloud') return (await cloud()).deletePub(pub);
+  return store.deletePub(pub.id);
+}
+
+export async function updatePub(pub, fields) {
+  if (pub.source === 'cloud') return (await cloud()).updatePub(pub.id, fields);
+  await store.updateLocalPub(pub.id, fields);
+  return store.getPub(pub.id);
+}
+
+export const canDownload = (pub) => pub.allowDownload !== false
+  && (pub.source === 'sample' || pub.format === 'pdf' || !!pub.hasOriginal);
+
+export const { triggerDownload, getPdfSource, getThumbs } = store;
+
+/**
+ * Publishes processed pages. Local mode stores them in IndexedDB; cloud mode uploads them.
+ * Returns the new publication id.
+ */
+export async function publish(meta, pages, cover, original, onProgress) {
+  if (cloudMode) return (await cloud()).publish(meta, pages, cover, original, onProgress);
+  const id = `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const first = pages[0] || {};
+  onProgress?.({ index: 'cover', loaded: 0, total: 1, overall: 0.2 });
+  await store.saveMediaPub({
+    id,
+    kind: meta.kind,
+    title: meta.title,
+    description: meta.description,
+    category: meta.category,
+    publisher: meta.publisher || 'Independent',
+    date: new Date().toISOString(),
+    pages: pages.length,
+    allowDownload: meta.allowDownload,
+    allowShare: meta.allowShare,
+    hasOriginal: !!original,
+    fileName: original?.name || '',
+    fileSize: original?.blob.size || 0,
+    pageWidth: first.width || 0,
+    pageHeight: first.height || 0,
+  }, pages, cover, original?.blob || null);
+  pages.forEach((p, i) => onProgress?.({ index: i, loaded: 1, total: 1, overall: (i + 1) / pages.length }));
+  return id;
+}

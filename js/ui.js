@@ -57,7 +57,7 @@ export function formatBytes(n) {
 
 /** Absolute URL of the site root (works under any GitHub Pages subpath). */
 export function siteBase() {
-  return location.href.split('#')[0];
+  return `${location.origin}${location.pathname}`;
 }
 
 export async function copyText(text) {
