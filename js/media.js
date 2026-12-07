@@ -7,7 +7,10 @@
 //   image pages: { blob: <the file as uploaded>, mime, ext, width, height, page: null }
 //   PDF pages:   { blob: <the source PDF, shared by all its pages>, mime, ext, page: <0-based> }
 //   null when there is none (videos are their own original) or the file is above maxBytes.
+// Link pages (social posts, js/embeds.js) are { type: 'embed', embed: { provider, id, url, kind }, label }
+// with no blobs; makeCover() draws a card for them.
 import { openPdf, renderPage } from './pdf.js';
+import { PROVIDERS, providerName } from './embeds.js';
 
 export const MAX_EDGE = 2000;
 export const THUMB_EDGE = 360;
@@ -227,8 +230,61 @@ export async function processFile(file, { maxBytes, onStep } = {}) {
   return processPdf(file, onStep, maxBytes);
 }
 
+/** Fetches a provider thumbnail (YouTube only) as a Blob, or null if CORS or the network says no. */
+export async function embedThumb(embed, timeoutMs = 5000) {
+  const url = PROVIDERS[embed?.provider]?.thumb?.(embed);
+  if (!url) return null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!r.ok) return null;
+    const b = await r.blob();
+    return /^image\//.test(b.type) ? b : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Cover for a link page: a paper card with the provider name, over the thumbnail when there is one. */
+async function embedCover(page) {
+  const W = COVER_EDGE * 0.75;
+  const H = COVER_EDGE;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#F5F1E8';
+  ctx.fillRect(0, 0, W, H);
+  const thumb = await embedThumb(page.embed);
+  if (thumb) {
+    try {
+      const bmp = await loadImage(thumb);
+      const bw = bmp.width || bmp.naturalWidth;
+      const bh = bmp.height || bmp.naturalHeight;
+      const dh = (W / bw) * bh;
+      ctx.drawImage(bmp, 0, H * 0.18, W, dh);
+      bmp.close?.();
+    } catch { /* text only */ }
+  }
+  ctx.fillStyle = '#C8321E';
+  ctx.fillRect(40, 40, 56, 6);
+  ctx.fillStyle = '#141210';
+  ctx.font = '600 44px Fraunces, Georgia, serif';
+  ctx.fillText(providerName(page.embed?.provider), 40, 100);
+  ctx.fillStyle = '#5C564D';
+  ctx.font = '500 22px Inter, system-ui, sans-serif';
+  const u = String(page.embed?.url || '').replace(/^https:\/\//, '');
+  ctx.fillText(u.length > 42 ? `${u.slice(0, 41)}...` : u, 40, H - 48);
+  const blob = await encode(c);
+  c.width = 0; c.height = 0;
+  return blob;
+}
+
 /** A cover image (max 720px) made from the first page's full image or poster. */
 export async function makeCover(page) {
+  if (page.type === 'embed') { try { return await embedCover(page); } catch { return null; } }
   const src = page.type === 'video' ? page.poster : page.blob;
   if (!src) return page.thumb || null;
   try {

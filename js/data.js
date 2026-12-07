@@ -3,6 +3,7 @@
 //   cloud mode (config filled):      bundled samples + Supabase (cloud.js) + any older local uploads
 import { SUPABASE_URL, SUPABASE_ANON_KEY, MAX_FILE_BYTES, MAX_LOCAL_FILE_BYTES } from './config.js';
 import * as store from './store.js';
+import { makeCover } from './media.js';
 
 export const cloudMode = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 export const maxFileBytes = cloudMode ? MAX_FILE_BYTES : MAX_LOCAL_FILE_BYTES;
@@ -55,6 +56,23 @@ export async function getPub(id) {
 export async function getPages(pub) {
   if (pub.source === 'cloud') return { pages: await (await cloud()).getPages(pub), revoke() {} };
   return store.getLocalPages(pub);
+}
+
+/** Pages of a publication for the page editor (owner only): { items, revoke }. */
+export async function getEditablePages(pub) {
+  if (pub.source === 'cloud') return (await cloud()).getEditablePages(pub);
+  return store.getEditablePages(pub);
+}
+
+/** Saves a new page order (kept, removed and added pages) and updates the cover and page count. */
+export async function savePages(pub, items, onProgress) {
+  if (pub.source === 'cloud') return (await cloud()).savePages(pub, items, onProgress);
+  onProgress?.({ overall: 0.2, text: 'Making the cover' });
+  const first = items[0];
+  const cover = await makeCover(first.existing ? first.existing.local : first);
+  onProgress?.({ overall: 0.6, text: 'Saving to this browser' });
+  await store.replaceMediaPages(pub, items, cover);
+  onProgress?.({ overall: 1, text: 'Saved' });
 }
 
 /** Counts a read. Cloud: once per session per id, in the database. Others: on this device. */

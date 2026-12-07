@@ -2,13 +2,16 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytes, CATEGORIES,
+  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages,
 } from './data.js';
+import { createSorter } from './sorter.js';
 import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
 import { VideoPlayer } from './player.js';
+import { parseEmbed, PROVIDERS, providerName, glyph } from './embeds.js';
+import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
 
 const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `${p.pages} page${p.pages === 1 ? '' : 's'}` : '')].filter(Boolean).join(', ');
 
@@ -191,6 +194,155 @@ export async function explore(main) {
 }
 
 // ------------------------------------------------------------------ upload
+// Shared by Publish and Edit pages: the dropzone, "Add a link" and the page sorter.
+function pagesEditorHtml(limitMb) {
+  return `
+        <label class="dropzone" for="file">
+          <input id="file" name="file" type="file" multiple accept="${ACCEPT}">
+          <span class="dropzone__body">
+            ${icon('upload', 'dropzone__icon')}
+            <strong>Drop files here</strong>
+            <span class="meta">or click to choose. PDF, JPEG, PNG, WebP, GIF, AVIF, MP4, WebM or MOV. Up to ${limitMb} MB per file.</span>
+          </span>
+        </label>
+        <div class="add-link">
+          <label for="link-url">Add a link</label>
+          <div class="add-link__row">
+            <input id="link-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/watch?v=..." aria-describedby="link-hint link-error">
+            <button class="btn" type="button" data-add-link>Add</button>
+          </div>
+          <span class="hint" id="link-hint">A YouTube or Vimeo video, Instagram post or reel, TikTok video, X post, Spotify track, album, playlist or episode, or SoundCloud track. Each link becomes a page.</span>
+          <p class="link-error" id="link-error" role="alert" hidden></p>
+        </div>
+        <p class="prep meta" aria-live="polite" hidden></p>
+        <ul class="file-errors" role="alert"></ul>
+        <div class="pages-panel" hidden>
+          <div class="pages-panel__head">
+            <h2>Pages</h2>
+            <span class="meta" data-count></span>
+          </div>
+          <div data-sorter></div>
+        </div>`;
+}
+
+/**
+ * Wires the editor inside `root`. Items are new pages from media.js / links, or existing pages
+ * ({ existing, type, thumbUrl, label, ... }) when editing. Returns { items, preparing, destroy }.
+ */
+function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFile = () => {} } = {}) {
+  const input = $('#file', root);
+  const zone = $('.dropzone', root);
+  const fileErrs = $('.file-errors', root);
+  const prep = $('.prep', root);
+  const panel = $('.pages-panel', root);
+  let preparing = Promise.resolve();
+  let destroyed = false;
+  const urls = new Map();
+  const thumbUrl = (p) => {
+    if (p.thumbUrl) return p.thumbUrl;
+    if (!urls.has(p)) urls.set(p, p.thumb instanceof Blob ? URL.createObjectURL(p.thumb) : '');
+    return urls.get(p);
+  };
+  const rowThumb = (p) => {
+    if (p.type !== 'embed') return thumbUrl(p) ? `<img src="${esc(thumbUrl(p))}" alt="" draggable="false">` : '';
+    const t = PROVIDERS[p.embed?.provider]?.thumb?.(p.embed);
+    return t ? `<img src="${esc(t)}" alt="" referrerpolicy="no-referrer" draggable="false">` : glyph(p.embed?.provider);
+  };
+  const rowMeta = (p) => {
+    if (p.type === 'embed') return `Link, ${esc(providerName(p.embed?.provider))}`;
+    const kind = p.type === 'video' ? `Video${p.duration ? `, ${formatDuration(p.duration)}` : ''}` : 'Image';
+    return `${kind}${p.width ? `, ${p.width} x ${p.height}` : ''}${p.blob ? `, ${formatBytes(p.blob.size)}` : ''}${p.existing ? ', published' : ''}`;
+  };
+  const count = () => {
+    const n = sorter.items.length;
+    panel.hidden = !n;
+    $('[data-count]', root).textContent = `${n} page${n === 1 ? '' : 's'}`;
+    root.dispatchEvent(new CustomEvent('pages-change', { detail: sorter.items }));
+  };
+  const sorter = createSorter($('[data-sorter]', root), {
+    items: initial,
+    thumb: rowThumb,
+    label: (p) => (p.type === 'embed' ? `${providerName(p.embed?.provider)} post` : p.label || 'Page'),
+    meta: rowMeta,
+    warning: (p) => p.warning || '',
+    disabled: isBusy,
+    onChange: count,
+    onRemove: (gone) => gone.forEach((g) => { if (urls.get(g)) URL.revokeObjectURL(urls.get(g)); urls.delete(g); }),
+  });
+  count();
+
+  const addFileError = (msg) => { const li = document.createElement('li'); li.textContent = msg; fileErrs.append(li); };
+  const limitMb = Math.round(maxFileBytes / 1024 / 1024);
+  const addFiles = (files) => {
+    fileErrs.innerHTML = '';
+    const arr = [...files];
+    preparing = preparing.then(async () => {
+      for (const f of arr) {
+        if (destroyed) return;
+        try {
+          const kind = classify(f).kind;
+          if (f.size > maxFileBytes && kind !== 'image' && (kind === 'video' || !cloudMode)) {
+            addFileError(`"${f.name}" is ${(f.size / 1024 / 1024).toFixed(1)} MB. Files can be up to ${limitMb} MB each${kind === 'video' ? '. Trim the video or export it at a lower bitrate (for example 720p H.264 MP4)' : ''}.`);
+            continue;
+          }
+          prep.hidden = false;
+          prep.textContent = `Preparing ${f.name}`;
+          const made = await processFile(f, {
+            maxBytes: maxFileBytes,
+            onStep: (i, n) => { prep.textContent = `Preparing ${f.name}: page ${i} of ${n}`; },
+          });
+          made.forEach((p) => { p.file = f; });
+          sorter.add(made);
+          onFirstFile(f);
+        } catch (err) {
+          if (!(err instanceof MediaError)) console.error(err);
+          addFileError(err?.message || `"${f.name}" could not be prepared.`);
+        }
+      }
+      prep.hidden = true;
+    });
+  };
+  input.addEventListener('change', () => { addFiles(input.files); input.value = ''; });
+  ['dragenter', 'dragover'].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add('is-over'); }));
+  ['dragleave', 'drop'].forEach((t) => zone.addEventListener(t, () => zone.classList.remove('is-over')));
+  zone.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+
+  // Links to social posts: parsed against the allowlist in js/embeds.js; each becomes a page.
+  const linkInput = $('#link-url', root);
+  const linkErr = $('#link-error', root);
+  const addLink = () => {
+    if (isBusy()) return;
+    linkErr.hidden = true;
+    linkInput.removeAttribute('aria-invalid');
+    let e;
+    try {
+      e = parseEmbed(linkInput.value);
+    } catch (err) {
+      linkErr.textContent = err.message;
+      linkErr.hidden = false;
+      linkInput.setAttribute('aria-invalid', 'true');
+      linkInput.focus();
+      return;
+    }
+    const name = providerName(e.provider);
+    sorter.add([{ type: 'embed', embed: e, label: `${name}: ${e.url.replace(/^https:\/\/(www\.)?/, '')}`, source: e.url, warning: null }]);
+    linkInput.value = '';
+    sorter.say(`${name} link added as page ${sorter.items.length}.`);
+    onFirstFile(null, `${name} post`);
+  };
+  $('[data-add-link]', root).addEventListener('click', addLink);
+  linkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } });
+
+  return {
+    get items() { return sorter.items; },
+    preparing: () => preparing,
+    input,
+    bar: (i) => $(`.sort-item[data-i="${i}"] .page-row__bar span`, root),
+    bars: (show) => $$('.page-row__bar', root).forEach((b) => { b.hidden = !show; }),
+    destroy() { destroyed = true; sorter.destroy(); urls.forEach((u) => u && URL.revokeObjectURL(u)); },
+  };
+}
+
 export async function upload(main) {
   setTitle('Publish');
   const user = cloudMode ? await requireUser(main, {
@@ -206,32 +358,12 @@ export async function upload(main) {
     <header class="page-head">
       <h1>Publish</h1>
       <p>${cloudMode
-        ? `Add PDFs, photos and videos, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>. Pages are prepared in your browser before upload.`
-        : 'Add PDFs, photos and videos and put the pages in order. Everything is prepared and stored in this browser.'}</p>
+        ? `Add PDFs, photos, videos and links, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>. Pages are prepared in your browser before upload.`
+        : 'Add PDFs, photos, videos and links and put the pages in order. Everything is prepared and stored in this browser.'}</p>
     </header>
     ${localNotice()}
     <form class="upload" novalidate>
-      <div class="upload__files">
-        <label class="dropzone" for="file">
-          <input id="file" name="file" type="file" multiple accept="${ACCEPT}">
-          <span class="dropzone__body">
-            ${icon('upload', 'dropzone__icon')}
-            <strong>Drop files here</strong>
-            <span class="meta">or click to choose. PDF, JPEG, PNG, WebP, GIF, AVIF, MP4, WebM or MOV. Up to ${limitMb} MB per file.</span>
-          </span>
-        </label>
-        <p class="prep meta" aria-live="polite" hidden></p>
-        <ul class="file-errors" role="alert"></ul>
-        <div class="pages-panel" hidden>
-          <div class="pages-panel__head">
-            <h2>Pages</h2>
-            <span class="meta" data-count></span>
-          </div>
-          <p class="meta">Drag to reorder, or use the arrow buttons. The first page is the cover.</p>
-          <ol class="page-list"></ol>
-          <p class="vh" aria-live="assertive" data-announce></p>
-        </div>
-      </div>
+      <div class="upload__files">${pagesEditorHtml(limitMb)}</div>
       <div class="form">
         <fieldset class="field kind-choice" hidden>
           <legend>Publish as</legend>
@@ -261,167 +393,44 @@ export async function upload(main) {
   </div>`;
 
   const form = $('form', main);
-  const input = $('#file', main);
-  const zone = $('.dropzone', main);
   const errEl = $('.form-error', main);
-  const fileErrs = $('.file-errors', main);
-  const prep = $('.prep', main);
-  const panel = $('.pages-panel', main);
-  const list = $('.page-list', main);
-  const announce = $('[data-announce]', main);
   const kindBox = $('.kind-choice', main);
   const prog = $('.progress', main);
-  let pages = [];
   let busy = false;
-  let preparing = Promise.resolve();
-  let destroyed = false;
-  const urls = new Map();
-  const thumbUrl = (p) => {
-    if (!urls.has(p)) urls.set(p, p.thumb ? URL.createObjectURL(p.thumb) : '');
-    return urls.get(p);
-  };
-
   const showError = (msg) => { errEl.textContent = msg; errEl.hidden = !msg; };
-  const addFileError = (msg) => { const li = document.createElement('li'); li.textContent = msg; fileErrs.append(li); };
-
-  const drawList = (focusIdx = null, focusAct = null) => {
-    panel.hidden = !pages.length;
-    $('[data-count]', main).textContent = `${pages.length} page${pages.length === 1 ? '' : 's'}`;
+  const titleEl = $('#title', main);
+  const ed = mountPagesEditor(main, {
+    isBusy: () => busy,
+    onFirstFile: (f, fallback) => {
+      if (titleEl.value) return;
+      if (f) titleEl.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      else if (fallback && ed.items.length === 1) titleEl.value = fallback;
+    },
+  });
+  main.addEventListener('pages-change', (e) => {
+    const pages = e.detail;
     kindBox.hidden = !(pages.length === 1 && pages[0].type === 'video');
-    list.innerHTML = pages.map((p, i) => `
-      <li class="page-row" draggable="true" data-i="${i}">
-        <span class="page-row__grip" aria-hidden="true"></span>
-        <span class="page-row__thumb ${p.type === 'video' ? 'is-video' : ''}">${thumbUrl(p) ? `<img src="${thumbUrl(p)}" alt="">` : ''}</span>
-        <span class="page-row__text">
-          <strong>${i + 1}. ${esc(p.label)}</strong>
-          <span class="meta">${p.type === 'video' ? `Video${p.duration ? `, ${formatDuration(p.duration)}` : ''}` : 'Image'}${p.width ? `, ${p.width} x ${p.height}` : ''}, ${formatBytes(p.blob.size)}</span>
-          ${p.warning ? `<span class="page-row__warn">${esc(p.warning)}</span>` : ''}
-          <span class="page-row__bar" hidden><span></span></span>
-        </span>
-        <span class="page-row__tools">
-          <button class="icon-btn" type="button" data-move="-1" aria-label="Move ${esc(p.label)} up" ${i === 0 ? 'disabled' : ''}>${icon('chevron-left', 'icon--up')}</button>
-          <button class="icon-btn" type="button" data-move="1" aria-label="Move ${esc(p.label)} down" ${i === pages.length - 1 ? 'disabled' : ''}>${icon('chevron-right', 'icon--down')}</button>
-          <button class="icon-btn" type="button" data-remove aria-label="Remove ${esc(p.label)}">${icon('close')}</button>
-        </span>
-      </li>`).join('');
-    if (focusIdx !== null) {
-      const row = list.children[Math.min(focusIdx, pages.length - 1)];
-      const target = row && ($(`[data-move="${focusAct}"]:not([disabled])`, row) || $('[data-move]:not([disabled])', row) || $('[data-remove]', row));
-      target?.focus();
-    }
-  };
-
-  const move = (from, to) => {
-    if (to < 0 || to >= pages.length || from === to) return;
-    const [p] = pages.splice(from, 1);
-    pages.splice(to, 0, p);
-  };
-
-  list.addEventListener('click', (e) => {
-    if (busy) return;
-    const row = e.target.closest('.page-row');
-    if (!row) return;
-    const i = Number(row.dataset.i);
-    const mv = e.target.closest('[data-move]');
-    if (mv) {
-      const dir = Number(mv.dataset.move);
-      move(i, i + dir);
-      drawList(i + dir, mv.dataset.move);
-      announce.textContent = `${pages[i + dir].label} moved to position ${i + dir + 1} of ${pages.length}.`;
-    } else if (e.target.closest('[data-remove]')) {
-      const [gone] = pages.splice(i, 1);
-      if (urls.get(gone)) URL.revokeObjectURL(urls.get(gone));
-      urls.delete(gone);
-      drawList(i, '1');
-      announce.textContent = `${gone.label} removed.`;
-      if (!pages.length) input.focus();
-    }
-  });
-  let dragFrom = null;
-  list.addEventListener('dragstart', (e) => {
-    const row = e.target.closest('.page-row');
-    if (!row || busy) { e.preventDefault(); return; }
-    dragFrom = Number(row.dataset.i);
-    row.classList.add('is-dragging');
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', String(dragFrom));
-  });
-  list.addEventListener('dragover', (e) => {
-    if (dragFrom === null) return;
-    e.preventDefault();
-    $$('.page-row', list).forEach((r) => r.classList.toggle('is-target', r === e.target.closest('.page-row')));
-  });
-  list.addEventListener('drop', (e) => {
-    if (dragFrom === null) return;
-    e.preventDefault();
-    const row = e.target.closest('.page-row');
-    if (row) {
-      const to = Number(row.dataset.i);
-      move(dragFrom, to);
-      announce.textContent = `Moved to position ${to + 1} of ${pages.length}.`;
-    }
-    dragFrom = null;
-    drawList();
-  });
-  list.addEventListener('dragend', () => { dragFrom = null; $$('.page-row', list).forEach((r) => r.classList.remove('is-dragging', 'is-target')); });
-
-  const addFiles = (files) => {
     showError('');
-    fileErrs.innerHTML = '';
-    const arr = [...files];
-    preparing = preparing.then(async () => {
-      for (const f of arr) {
-        if (destroyed) return;
-        try {
-          classify(f);
-          if (f.size > maxFileBytes && classify(f).kind !== 'image') {
-            const kind = classify(f).kind;
-            if (kind === 'video' || !cloudMode) {
-              addFileError(`"${f.name}" is ${(f.size / 1024 / 1024).toFixed(1)} MB. Files can be up to ${limitMb} MB each${kind === 'video' ? '. Trim the video or export it at a lower bitrate (for example 720p H.264 MP4)' : ''}.`);
-              continue;
-            }
-          }
-          prep.hidden = false;
-          prep.textContent = `Preparing ${f.name}`;
-          const made = await processFile(f, {
-            maxBytes: maxFileBytes,
-            onStep: (i, n) => { prep.textContent = `Preparing ${f.name}: page ${i} of ${n}`; },
-          });
-          made.forEach((p) => { p.file = f; });
-          pages.push(...made);
-          drawList();
-          const t = $('#title', main);
-          if (!t.value) t.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-        } catch (err) {
-          if (!(err instanceof MediaError)) console.error(err);
-          addFileError(err?.message || `"${f.name}" could not be prepared.`);
-        }
-      }
-      prep.hidden = true;
-    });
-  };
-  input.addEventListener('change', () => { addFiles(input.files); input.value = ''; });
-  ['dragenter', 'dragover'].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add('is-over'); }));
-  ['dragleave', 'drop'].forEach((t) => zone.addEventListener(t, () => zone.classList.remove('is-over')));
-  zone.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (busy) return;
-    await preparing;
-    if (!pages.length) { showError('Add at least one file first.'); input.focus(); return; }
+    await ed.preparing();
+    const pages = [...ed.items];
+    if (!pages.length) { showError('Add at least one file or link first.'); ed.input.focus(); return; }
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
-    if (!title) { showError('Give the publication a title.'); $('#title', main).focus(); return; }
+    if (!title) { showError('Give the publication a title.'); titleEl.focus(); return; }
     const kind = pages.length === 1 && pages[0].type === 'video' && data.get('kind') === 'video' ? 'video' : 'book';
 
     // The original file is offered for download when the publication is one PDF or one video.
-    const sources = new Set(pages.map((p) => p.file));
+    const sources = new Set(pages.filter((p) => p.type !== 'embed').map((p) => p.file));
     let original = null;
-    const only = sources.size === 1 ? pages[0].file : null;
+    const only = sources.size === 1 ? [...sources][0] : null;
     if (only && only.size <= maxFileBytes) {
       const info = classify(only);
-      if (info.kind === 'pdf' || (info.kind === 'video' && pages.length === 1)) {
+      if ((info.kind === 'pdf' && pages.every((p) => p.type !== 'embed')) || (info.kind === 'video' && pages.length === 1)) {
         original = { blob: only, mime: info.mime, ext: info.ext, name: only.name };
       }
     }
@@ -435,7 +444,7 @@ export async function upload(main) {
     const label = $('.meta', prog);
     const bar = $('.progress__bar span', prog);
     const barEl = $('.progress__bar', prog);
-    $$('.page-row__bar', list).forEach((b) => { b.hidden = false; });
+    ed.bars(true);
     try {
       label.textContent = 'Making the cover';
       const cover = await makeCover(pages[0]);
@@ -454,7 +463,7 @@ export async function upload(main) {
         barEl.setAttribute('aria-valuenow', String(pct));
         label.textContent = `${cloudMode ? 'Uploading' : 'Saving'}: ${pct}%`;
         if (typeof index === 'number') {
-          const rb = $(`.page-row[data-i="${index}"] .page-row__bar span`, list);
+          const rb = ed.bar(index);
           if (rb) rb.style.width = `${Math.round((loaded / (total || 1)) * 100)}%`;
         }
       });
@@ -466,15 +475,87 @@ export async function upload(main) {
       btn.disabled = false;
       form.classList.remove('is-busy');
       prog.hidden = true;
-      $$('.page-row__bar', list).forEach((b) => { b.hidden = true; });
+      ed.bars(false);
       busy = false;
     }
   });
 
-  return () => {
-    destroyed = true;
-    urls.forEach((u) => u && URL.revokeObjectURL(u));
-  };
+  return () => ed.destroy();
+}
+
+// ------------------------------------------------------------------ edit pages (owner, after publishing)
+export async function editPages(main, id) {
+  const p = await getPub(id).catch(() => null);
+  if (!p) return notFound(main);
+  setTitle(`Edit pages: ${p.title}`);
+  const user = p.source === 'cloud' ? await getUser() : null;
+  if (!isOwner(p, user) || p.source === 'sample') {
+    main.innerHTML = `<div class="wrap gate"><h1>Only the publisher can edit these pages.</h1><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
+    return null;
+  }
+  if (p.format !== 'media' || p.kind === 'video') {
+    main.innerHTML = `<div class="wrap gate"><h1>These pages cannot be edited.</h1><p>Older PDF uploads and standalone videos keep their pages as they are.</p><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
+    return null;
+  }
+  const limitMb = Math.round(maxFileBytes / 1024 / 1024);
+  const { items: initial, revoke } = await getEditablePages(p);
+  main.innerHTML = `
+  <div class="wrap">
+    <header class="page-head">
+      <h1>Edit pages</h1>
+      <p>Reorder, remove or add pages to <a href="#/doc/${esc(p.id)}">${esc(p.title)}</a>. The first page is the cover. Nothing changes until you save.</p>
+    </header>
+    <form class="upload upload--edit" novalidate>
+      <div class="upload__files">${pagesEditorHtml(limitMb)}</div>
+      <div class="form edit-bar">
+        <p class="form-error" role="alert" hidden></p>
+        <div class="progress" hidden>
+          <span class="meta" aria-live="polite"></span>
+          <div class="progress__bar" role="progressbar" aria-label="Saving progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+        </div>
+        <div class="gate__actions"><button class="btn btn--primary" type="submit">Save pages</button><a class="btn" href="#/doc/${esc(p.id)}">Cancel</a></div>
+      </div>
+    </form>
+  </div>`;
+  const form = $('form', main);
+  const errEl = $('.form-error', main);
+  const prog = $('.progress', main);
+  let busy = false;
+  const ed = mountPagesEditor(main, { initial, isBusy: () => busy });
+  // Warn before leaving mid-save, so a half-finished save can be retried from this tab.
+  const guard = (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', guard);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    await ed.preparing();
+    const items = [...ed.items];
+    if (!items.length) { errEl.textContent = 'A publication needs at least one page.'; errEl.hidden = false; return; }
+    busy = true;
+    errEl.hidden = true;
+    form.classList.add('is-busy');
+    $('button[type="submit"]', form).disabled = true;
+    prog.hidden = false;
+    const bar = $('.progress__bar span', prog);
+    try {
+      await savePages(p, items, ({ overall, text }) => {
+        const pct = Math.round((overall || 0) * 100);
+        bar.style.width = `${pct}%`;
+        $('.meta', prog).textContent = `${text || 'Saving'}: ${pct}%`;
+      });
+      toast('Pages saved');
+      location.hash = `#/doc/${p.id}`;
+    } catch (err) {
+      console.error(err);
+      errEl.textContent = `Could not save the pages. ${err?.message || ''}`;
+      errEl.hidden = false;
+      form.classList.remove('is-busy');
+      $('button[type="submit"]', form).disabled = false;
+      prog.hidden = true;
+      busy = false;
+    }
+  });
+  return () => { window.removeEventListener('beforeunload', guard); ed.destroy(); revoke(); };
 }
 
 // ------------------------------------------------------------------ publication page
@@ -497,6 +578,7 @@ export async function doc(main, id) {
       <p class="kicker">${esc(p.category || 'Other')}</p>
       <h1 class="doc__title">${esc(p.title)}</h1>
       <p class="doc__byline">Published by ${by}${p.date ? `, ${esc(formatDate(p.date))}` : ''}</p>
+      <div class="doc__socials" data-socials></div>
       <dl class="doc__facts">
         <div><dt>${isVideo ? 'Type' : 'Pages'}</dt><dd>${isVideo ? 'Video' : (p.pages || '-')}</dd></div>
         <div><dt>${p.source === 'cloud' ? 'Views' : 'Views here'}</dt><dd>${Number(viewCount(p) || 0).toLocaleString()}</dd></div>
@@ -507,6 +589,7 @@ export async function doc(main, id) {
         <a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && isOwner ? '<a class="btn" href="#/me">Edit</a>' : ''}
+        ${isOwner && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
         ${isOwner ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
@@ -518,6 +601,13 @@ export async function doc(main, id) {
     </div>
   </article>`;
   bindShare(main);
+  if (p.source === 'cloud' && p.publisherHandle) {
+    // The publisher's social links (needs 0003_socials.sql; quietly absent without it).
+    cloud().then((c) => c.getProfileByHandle(p.publisherHandle)).then((prof) => {
+      const slot = $('[data-socials]', main);
+      if (slot && prof?.socials) slot.innerHTML = socialLinksHtml(prof.socials, prof.display_name || prof.handle);
+    }).catch(() => {});
+  }
   $('[data-download]', main)?.addEventListener('click', () => openDownloadDialog(p, document.body, user));
   $('[data-delete]', main)?.addEventListener('click', async (e) => {
     const where = p.source === 'local' ? 'from this browser' : 'for everyone';
@@ -801,6 +891,7 @@ export async function me(main) {
         <p class="meta">${esc(p.kind === "video" ? "Video" : `${p.pages} ${p.pages === 1 ? "page" : "pages"}`)}, ${Number(p.views).toLocaleString()} ${Number(p.views) === 1 ? "view" : "views"}, ${esc(formatDate(p.date))}</p>
         <div class="mine__actions">
           <button class="btn btn--small" type="button" data-edit aria-expanded="false">Edit</button>
+          ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
           <button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>
         </div>
         <form class="form mine__form" hidden novalidate>
@@ -882,6 +973,7 @@ export async function profile(main, handle) {
         <h1>${esc(prof.display_name || prof.handle)}</h1>
         <p class="meta">@${esc(prof.handle)}</p>
         ${prof.bio ? `<p>${esc(prof.bio)}</p>` : ''}
+        ${socialLinksHtml(prof.socials, prof.display_name || prof.handle)}
         ${user?.id === prof.id ? '<p><a class="text-link" href="#/settings">Edit profile</a></p>' : ''}
       </div>
     </header>
@@ -901,6 +993,7 @@ export async function settings(main) {
   const c = await cloud();
   const prof = await c.getMyProfile();
   if (!prof) { main.innerHTML = '<p class="wrap notice">Could not load your profile. Check that the database migration has been run.</p>'; return null; }
+  const socialsNow = cleanSocials(prof.socials);
   main.innerHTML = `
   <div class="wrap">
     <header class="page-head">
@@ -914,6 +1007,15 @@ export async function settings(main) {
         <span class="username-status" id="handle-status" aria-live="polite"></span>
         <span class="hint" id="handle-link">Your profile link: <span class="username-link">${esc(`${siteBase()}#/u/${prof.handle}`)}</span></span></div>
       <div class="field"><label for="bio">Short bio</label><textarea id="bio" name="bio" maxlength="280" aria-describedby="bio-hint">${esc(prof.bio)}</textarea><span class="hint" id="bio-hint">Up to 280 characters.</span></div>
+      <fieldset class="field socials-fields">
+        <legend>Social links</legend>
+        <p class="hint">Your handle (@name) or a link to your profile. Shown on your profile page and your publications. Website must start with https://.</p>
+        ${NETWORKS.map((n) => `<div class="social-field">
+          <label for="s-${n.key}">${glyph(n.key)}${esc(n.label)}</label>
+          <input id="s-${n.key}" name="s-${n.key}" type="text" inputmode="url" maxlength="300" value="${esc(socialsNow[n.key] || '')}" placeholder="${esc(n.placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="s-${n.key}-err">
+          <span class="field-error" id="s-${n.key}-err" aria-live="polite"></span>
+        </div>`).join('')}
+      </fieldset>
       <p class="form-error" role="alert" hidden></p>
       <div class="gate__actions"><button class="btn btn--primary" type="submit">Save profile</button><button class="btn" type="button" data-signout>Sign out</button></div>
     </form>
@@ -926,15 +1028,49 @@ export async function settings(main) {
     mine: () => mine,
     onChange: (st, v) => { linkEl.textContent = `${siteBase()}#/u/${HANDLE_RE.test(v) ? v : mine}`; },
   });
+  // Social links: validated inline, rewritten to their canonical URL when the field is left.
+  const checkSocial = (n, rewrite) => {
+    const el = $(`#s-${n.key}`, main);
+    const out = $(`#s-${n.key}-err`, main);
+    try {
+      const url = normalizeSocial(n.key, el.value);
+      if (rewrite) el.value = url;
+      out.textContent = '';
+      el.removeAttribute('aria-invalid');
+      return { ok: true, url };
+    } catch (ex) {
+      out.textContent = ex.message;
+      el.setAttribute('aria-invalid', 'true');
+      return { ok: false };
+    }
+  };
+  NETWORKS.forEach((n) => {
+    const el = $(`#s-${n.key}`, main);
+    el.addEventListener('change', () => checkSocial(n, true));
+    el.addEventListener('input', () => { if (el.getAttribute('aria-invalid')) checkSocial(n, false); });
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
+    const socials = {};
+    let badSocial = null;
+    NETWORKS.forEach((n) => {
+      const r = checkSocial(n, true);
+      if (!r.ok) badSocial ??= n;
+      else if (r.url) socials[n.key] = r.url;
+    });
+    if (badSocial) { err.textContent = `Check your ${badSocial.label} link.`; err.hidden = false; $(`#s-${badSocial.key}`, main).focus(); return; }
     const handle = String(fd.get('handle') || '').trim();
     if (!HANDLE_RE.test(handle)) { err.textContent = `Usernames use ${HANDLE_RULE}`; err.hidden = false; $('#handle', main).focus(); return; }
     if (handle !== mine && (await uCheck.ready()) === 'taken') { err.textContent = 'That username is taken. Try another one.'; err.hidden = false; $('#handle', main).focus(); return; }
     err.hidden = true;
     try {
-      const saved = await c.updateProfile({ handle, display_name: String(fd.get('display_name') || '').trim(), bio: String(fd.get('bio') || '').trim() });
+      const changed = JSON.stringify(socials) !== JSON.stringify(cleanSocials(prof.socials));
+      const saved = await c.updateProfile({
+        handle, display_name: String(fd.get('display_name') || '').trim(), bio: String(fd.get('bio') || '').trim(),
+        ...(changed || 'socials' in prof ? { socials } : {}),
+      });
+      prof.socials = saved.socials ?? prof.socials;
       mine = saved.handle;
       toast('Profile saved');
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }

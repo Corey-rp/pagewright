@@ -88,6 +88,15 @@ If you set Pagewright up before full-resolution originals were added, open the S
 
 Until you run it, the site keeps working: new uploads are published without originals (the reader and PDF downloads use the 2000px page images), and a warning appears in the browser console.
 
+## Updating an existing install: run 0003_socials.sql
+
+To add social posts as pages and social links on profiles, open the SQL Editor, paste the contents of `supabase/migrations/0003_socials.sql` and run it once (after 0002). It is safe to run again and changes nothing outside the `pagewright` schema:
+
+- `pagewright.pages`: adds `embed_provider`, `embed_id` and `embed_url`, allows the page type `embed` (the old type check is looked up and replaced by one named `pages_type_check`), and lets `path` be empty for embed pages only (`pages_path_check`). Embed pages store no files, so the bucket is unchanged.
+- `pagewright.profiles`: adds `socials` (a JSON object, under 4 KB, default `{}`) and grants signed-in users `update (socials)` next to the existing column grants. Row Level Security is unchanged, so people can only edit their own links and anyone can read them.
+
+Until you run it, everything else keeps working: profiles show no social links, and publishing a book that contains a link page stops with a message that names this file.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.

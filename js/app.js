@@ -14,10 +14,10 @@ const routes = [
   [/^#\/explore\/?$/, () => views.explore(main), 'explore'],
   [/^#\/upload\/?$/, () => views.upload(main), 'upload'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
+  [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2]), 'reader'],
   [/^#\/embed\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2], true), 'embed'],
   [/^#\/signin\/new-password\/?$/, () => views.newPassword(main), 'signin'],
-  [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
   [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
   [/^#\/signin\/?$/, () => views.signin(main), 'signin'],
   [/^#\/me\/?$/, () => views.me(main), 'me'],
@@ -142,7 +142,7 @@ async function start() {
       c.onAuthChange((user) => {
         renderAccount(user);
         // Views that depend on who is signed in are redrawn.
-        if (/^#\/(upload|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
+        if (/^#\/(upload|edit|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
       });
       if (authError) toast(`Sign-in failed: ${authError}`);
       if (c.getUser()) {

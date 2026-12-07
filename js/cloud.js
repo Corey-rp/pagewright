@@ -2,7 +2,7 @@
 // Mirrors the shape of store.js where it can: publications come back as the same plain objects
 // the views already use ({ id, title, coverUrl, pages, ... }) with source 'cloud'.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET } from './config.js';
-import { extFor } from './media.js';
+import { extFor, makeCover } from './media.js';
 import { toast } from './ui.js';
 
 let client = null;
@@ -161,11 +161,12 @@ export async function getMyProfile() {
   return profile || loadProfile();
 }
 
-export async function updateProfile({ handle, display_name, bio }) {
+export async function updateProfile({ handle, display_name, bio, socials }) {
   await init();
   const row = { handle };
   if (display_name !== undefined) row.display_name = display_name;
   if (bio !== undefined) row.bio = bio;
+  if (socials !== undefined) row.socials = socials;
   const { data, error } = await client.from('profiles')
     .update(row)
     .eq('id', session.user.id)
@@ -173,7 +174,9 @@ export async function updateProfile({ handle, display_name, bio }) {
     .single();
   if (error) {
     if (error.code === '23505') throw new Error('That username is taken. Try another one.');
+    if (error.code === '23514' && /socials/.test(error.message || '')) throw new Error('Too many or too long social links.');
     if (error.code === '23514') throw new Error('Usernames use 3 to 30 lowercase letters, numbers or underscores.');
+    if (socials !== undefined && missingColumn(error, /socials/)) throw new Error('Social links need the 0003_socials.sql database update. See SETUP-SUPABASE.md.');
     throw error;
   }
   profile = data;
@@ -267,16 +270,26 @@ export async function getPub(id) {
 
 const PAGE_COLUMNS = 'idx, type, path, thumb_path, poster_path, width, height, duration_s';
 const ORIGINAL_COLUMNS = 'original_path, original_page, original_width, original_height';
-// "column does not exist" (Postgres) or "not in the schema cache" (PostgREST): 0002 not run yet.
-const missingColumn = (e) => e && (e.code === '42703' || e.code === 'PGRST204' || /original_(path|page|width|height)/.test(e.message || ''));
+const EMBED_COLUMNS = 'embed_provider, embed_id, embed_url';
+const ORIGINAL_RE = /original_(path|page|width|height)/;
+const EMBED_RE = /embed_(provider|id|url)/;
+// "column does not exist" (Postgres) or "not in the schema cache" (PostgREST) for a column
+// matching `re`: that migration (0002 originals, 0003 embeds/socials) has not been run yet.
+const missingColumn = (e, re) => !!e && re.test(e.message || '') && (e.code === '42703' || e.code === 'PGRST204' || /does not exist|schema cache/i.test(e.message || ''));
 
 export async function getPages(pub) {
   await init();
   const run = (cols) => client.from('pages').select(cols).eq('publication_id', pub.id).order('idx');
-  let { data, error } = await run(`${PAGE_COLUMNS}, ${ORIGINAL_COLUMNS}`);
-  if (missingColumn(error)) ({ data, error } = await run(PAGE_COLUMNS)); // database without 0002_originals.sql
+  let cols = [PAGE_COLUMNS, ORIGINAL_COLUMNS, EMBED_COLUMNS];
+  let { data, error } = await run(cols.join(', '));
+  // Older databases: drop the columns of migrations that have not been run.
+  if (missingColumn(error, EMBED_RE)) { cols = cols.filter((c) => c !== EMBED_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
+  if (missingColumn(error, ORIGINAL_RE)) { cols = cols.filter((c) => c !== ORIGINAL_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (error) throw error;
   return data.map((p) => {
+    if (p.type === 'embed') {
+      return { type: 'embed', embed: { provider: p.embed_provider, id: p.embed_id, url: p.embed_url }, src: '', thumb: '', poster: '', width: null, height: null, original: null };
+    }
     const isPdf = !!p.original_path && (p.original_page !== null && p.original_page !== undefined || /\.pdf$/i.test(p.original_path));
     return {
       type: p.type, src: publicUrl(p.path), thumb: publicUrl(p.thumb_path), poster: publicUrl(p.poster_path),
@@ -328,6 +341,152 @@ export async function addView(id) {
   const { data, error } = await client.rpc('increment_views', { pub_id: id });
   if (error) { console.warn('increment_views failed', error); return null; }
   return data;
+}
+
+// ------------------------------------------------------------------ editing pages after publishing
+/** Every page row of `pub` for the page editor: { items, revoke }. */
+export async function getEditablePages(pub) {
+  await init();
+  const { data, error } = await client.from('pages').select('*').eq('publication_id', pub.id).order('idx');
+  if (error) throw error;
+  const items = data.map((r, i) => ({
+    existing: { row: r }, type: r.type, thumbUrl: publicUrl(r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '')),
+    width: r.width, height: r.height, duration: r.duration_s,
+    embed: r.type === 'embed' ? { provider: r.embed_provider, id: r.embed_id, url: r.embed_url } : null,
+    label: r.type === 'embed' ? (r.embed_url || 'Link') : `Published page ${i + 1}`,
+  }));
+  return { items, revoke() {} };
+}
+
+/**
+ * Saves the edited page list of a published publication. New pages are uploaded first; then the
+ * new page rows are inserted in a fresh idx range and only then are the old rows deleted by id,
+ * so a failure never leaves the book empty; then cover_path and page_count follow the new
+ * first page (its display image, or a video's poster; a link page gets a drawn cover). Storage
+ * objects only used by removed pages are deleted last (a source PDF still used stays).
+ */
+export async function savePages(pub, items, onProgress) {
+  await init();
+  if (!session) throw new Error('Sign in to edit pages.');
+  if (session.user.id !== pub.owner) throw new Error('Only the publisher can edit these pages.');
+  const bucket = client.storage.from(SUPABASE_BUCKET);
+  const folder = `${pub.owner}/${pub.id}`;
+  const tag = Date.now().toString(36);
+  const [{ data: oldRows, error: e1 }, { data: pubRow, error: e2 }] = await Promise.all([
+    client.from('pages').select('*').eq('publication_id', pub.id).order('idx'),
+    client.from('publications').select('cover_path, original_path').eq('id', pub.id).single(),
+  ]);
+  if (e1 || e2) throw e1 || e2;
+  const cols = new Set(Object.keys(oldRows[0] || { publication_id: 1, idx: 1, type: 1, path: 1, thumb_path: 1, poster_path: 1, width: 1, height: 1, duration_s: 1 }));
+  cols.delete('id');
+  if (items.some((p) => p.type === 'embed') && !cols.has('embed_provider') && oldRows.length) {
+    throw new Error('Link pages need the 0003_socials.sql database update. See SETUP-SUPABASE.md.');
+  }
+
+  // 1. Upload the files of new pages.
+  const jobs = [];
+  const origPath = new Map();
+  let n = 0;
+  const plans = items.map((p) => {
+    if (p.existing || p.type === 'embed') return {};
+    const k = `${tag}-${++n}`;
+    const r = {};
+    const add = (key, name, blob, mime) => { const path = `${folder}/${name}`; jobs.push({ path, blob, mime: mime || blob.type }); r[key] = path; };
+    add('path', `p-${k}.${p.ext}`, p.blob, p.mime);
+    if (p.thumb) add('thumb_path', `t-${k}.${extFor(p.thumb)}`, p.thumb);
+    if (p.poster) add('poster_path', `poster-${k}.${extFor(p.poster)}`, p.poster);
+    const o = p.orig;
+    if (o?.blob) {
+      if (o.blob === p.blob) r.original_path = r.path;
+      else if (origPath.has(o.blob)) r.original_path = origPath.get(o.blob);
+      else { add('original_path', o.mime === 'application/pdf' ? `src-${k}.pdf` : `o-${k}.${o.ext}`, o.blob, o.mime); origPath.set(o.blob, r.original_path); }
+    }
+    return r;
+  });
+  const total = jobs.reduce((s, j) => s + j.blob.size, 0) || 1;
+  const done = new Map();
+  const uploaded = [];
+  try {
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const j = jobs[next++];
+        await uploadObject(j.path, j.blob, j.mime, (loaded) => {
+          done.set(j, loaded);
+          onProgress?.({ overall: 0.8 * ([...done.values()].reduce((s, v) => s + v, 0) / total), text: 'Uploading new pages' });
+        });
+        uploaded.push(j.path);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  } catch (err) {
+    if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
+    throw err;
+  }
+
+  // 2. Replace the page rows.
+  onProgress?.({ overall: 0.85, text: 'Saving the page order' });
+  const pick = (r) => Object.fromEntries([...cols].map((c) => [c, r[c] ?? null]));
+  const rows = items.map((p, i) => {
+    if (p.existing) return pick({ ...p.existing.row, idx: i });
+    const o = p.orig;
+    return pick({
+      publication_id: pub.id, idx: i, type: p.type,
+      width: p.width ? Math.round(p.width) : null, height: p.height ? Math.round(p.height) : null,
+      duration_s: Number.isFinite(p.duration) ? p.duration : null,
+      original_page: o?.blob && Number.isInteger(o.page) ? o.page : null,
+      original_width: o?.width ? Math.round(o.width) : null, original_height: o?.height ? Math.round(o.height) : null,
+      embed_provider: p.type === 'embed' ? p.embed.provider : null,
+      embed_id: p.type === 'embed' ? p.embed.id : null,
+      embed_url: p.type === 'embed' ? p.embed.url : null,
+      ...plans[i],
+    });
+  });
+  // Insert the new set first, then delete the old one, so a failure at any point leaves the
+  // book readable (old pages, or briefly both sets) and never empty. The new set starts at the
+  // next multiple of RANGE above every existing idx, so it never collides with
+  // unique(publication_id, idx), even on a retry after a failed delete left two sets behind.
+  // Readers only use idx for ordering, so growing values are fine.
+  const RANGE = 100000;
+  const maxIdx = oldRows.length ? Math.max(...oldRows.map((r) => r.idx)) : -1;
+  const base = Math.ceil((maxIdx + 1) / RANGE) * RANGE;
+  const newRows = rows.map(({ id: _id, ...r }) => ({ ...r, idx: base + r.idx }));
+  const { error: insErr } = await client.from('pages').insert(newRows);
+  if (insErr) {
+    if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
+    throw insErr;
+  }
+  const oldIds = oldRows.map((r) => r.id).filter(Boolean);
+  if (oldIds.length) {
+    const { error: delErr } = await client.from('pages').delete().in('id', oldIds);
+    if (delErr) throw new Error(`The new page order was saved, but the old pages could not be removed, so they may show twice. Press Save again. (${delErr.message})`);
+  }
+
+  // 3. Cover and page count follow the first page.
+  onProgress?.({ overall: 0.92, text: 'Updating the cover' });
+  const r0 = rows[0];
+  let coverPath = r0.type === 'image' ? r0.path : r0.type === 'video' ? (r0.poster_path || r0.thumb_path) : null;
+  if (!coverPath) {
+    const blob = await makeCover(items[0].existing ? { type: r0.type, embed: items[0].embed } : items[0]);
+    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type); }
+  }
+  const { error: upErr } = await client.from('publications').update({ page_count: rows.length, ...(coverPath ? { cover_path: coverPath } : {}) }).eq('id', pub.id);
+  if (upErr) throw upErr;
+
+  // 4. Delete objects that no page (and not the publication) uses any more.
+  const FILES = ['path', 'thumb_path', 'poster_path', 'original_path'];
+  const used = new Set([pubRow.original_path, coverPath || pubRow.cover_path]);
+  rows.forEach((r) => FILES.forEach((f) => r[f] && used.add(r[f])));
+  const keptIds = new Set(items.filter((p) => p.existing).map((p) => p.existing.row.id));
+  const stale = new Set();
+  oldRows.filter((r) => !keptIds.has(r.id)).forEach((r) => FILES.forEach((f) => r[f] && !used.has(r[f]) && stale.add(r[f])));
+  if (coverPath && pubRow.cover_path && !used.has(pubRow.cover_path)) stale.add(pubRow.cover_path);
+  if (pubRow.cover_path && !used.has(pubRow.cover_path)) stale.add(pubRow.cover_path);
+  if (stale.size) {
+    const { error } = await bucket.remove([...stale]);
+    if (error) console.warn('Could not delete unused files', error);
+  }
+  onProgress?.({ overall: 1, text: 'Saved' });
 }
 
 // ------------------------------------------------------------------ publishing
@@ -425,8 +584,14 @@ export async function publish(meta, pages, cover, original, onProgress) {
     };
     await Promise.all([worker(), worker(), worker()]);
 
+    const hasEmbeds = pages.some((p) => p.type === 'embed');
     let rows = pages.map((p, i) => ({
       publication_id: id, idx: i, type: p.type,
+      ...(hasEmbeds ? {
+        embed_provider: p.type === 'embed' ? p.embed.provider : null,
+        embed_id: p.type === 'embed' ? p.embed.id : null,
+        embed_url: p.type === 'embed' ? p.embed.url : null,
+      } : {}),
       path: pathOf(i, 'p-'), thumb_path: pathOf(i, 't-'), poster_path: pathOf(i, 'poster-'),
       width: p.width ? Math.round(p.width) : null, height: p.height ? Math.round(p.height) : null,
       duration_s: Number.isFinite(p.duration) ? p.duration : null,
@@ -437,7 +602,10 @@ export async function publish(meta, pages, cover, original, onProgress) {
     }));
     for (let i = 0; i < rows.length; i += 200) {
       let { error } = await client.from('pages').insert(rows.slice(i, i + 200));
-      if (missingColumn(error) && i === 0) {
+      if (hasEmbeds && (missingColumn(error, EMBED_RE) || (error?.code === '23514' && /type/.test(error.message || '')))) {
+        throw new Error('Link pages need the 0003_socials.sql database update. See SETUP-SUPABASE.md.');
+      }
+      if (missingColumn(error, ORIGINAL_RE) && i === 0) {
         // The database has not had 0002_originals.sql yet: publish without original columns.
         console.warn('Run supabase/migrations/0002_originals.sql to keep full-resolution originals.');
         rows = rows.map(({ original_path: a, original_page: b, original_width: c, original_height: d, ...r }) => r);

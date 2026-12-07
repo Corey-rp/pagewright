@@ -6,8 +6,12 @@
 // Pages use the best source available: PDF-derived pages are embedded as vector pages from the
 // source PDF, image pages from the full-resolution original, otherwise the display image.
 // Video pages become their poster with a "Video: watch online" caption linking to the reader.
+// Link pages (social posts) become a link-card sheet: provider, URL, the YouTube thumbnail when it
+// can be fetched, and a clickable link to the original post.
 import { esc, icon, siteBase, toast, $ } from './ui.js';
 import { getPages, getPdfSource, canDownloadBook, canDownloadOriginal, triggerDownload } from './data.js';
+import { embedFrom, providerName } from './embeds.js';
+import { embedThumb } from './media.js';
 
 const PDFLIB_SRC = new URL('../vendor/pdf-lib/pdf-lib.min.js', import.meta.url).href;
 const DEFAULT_H = 842; // points (A4 height) when no page has a native PDF size
@@ -87,6 +91,7 @@ async function collectSources(pub, signal) {
   }
   const { pages, revoke } = await getPages(pub);
   const items = pages.map((m, i) => {
+    if (m.type === 'embed') return { kind: 'embed', embed: embedFrom(m.embed), provider: m.embed?.provider };
     if (m.type === 'video') return { kind: 'video', poster: m.poster || m.thumb, width: m.width, height: m.height, page: i };
     if (m.original?.isPdf) return { kind: 'pdf', key: m.original.src, index: m.original.page || 0, fallback: m.src, width: m.width, height: m.height };
     if (m.original?.src) return { kind: 'image', src: m.original.src, width: m.original.width, height: m.original.height, fallback: m.src };
@@ -133,6 +138,14 @@ export async function buildBookPdf(pub, layout, { onProgress, signal } = {}) {
     // 1. Embed every page as a drawable { w, h, draw(page, x, y, w, h) }.
     const n = items.length;
     const font = await out.embedFont(StandardFonts.Helvetica);
+    let bold = null;
+    const linkAnnot = (pg, rect, url) => {
+      const ctx = out.context;
+      pg.node.addAnnot(ctx.register(ctx.obj({
+        Type: 'Annot', Subtype: 'Link', Rect: rect, Border: [0, 0, 0],
+        A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) },
+      })));
+    };
     const drawables = [];
     for (let i = 0; i < n; i++) {
       check(signal);
@@ -179,12 +192,50 @@ export async function buildBookPdf(pub, layout, { onProgress, signal } = {}) {
             const bandH = size * 2.2;
             pg.drawRectangle({ x, y, width: pw, height: bandH, color: rgb(0.784, 0.196, 0.118) });
             pg.drawText(text, { x: x + (pw - tw) / 2, y: y + (bandH - size * 0.7) / 2, size, font, color: rgb(0.984, 0.973, 0.949) });
-            const ctx = out.context;
-            const annot = ctx.register(ctx.obj({
-              Type: 'Annot', Subtype: 'Link', Rect: [x, y, x + pw, y + ph], Border: [0, 0, 0],
-              A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) },
-            }));
-            pg.node.addAnnot(annot);
+            linkAnnot(pg, [x, y, x + pw, y + ph], url);
+          },
+        };
+      }
+      if (it.kind === 'embed') {
+        bold ??= await out.embedFont(StandardFonts.HelveticaBold);
+        const e = it.embed; // re-validated: only allowlisted https URLs become links
+        let img = null;
+        if (e) {
+          const blob = await embedThumb(e);
+          check(signal);
+          if (blob) { try { img = await embedImage(out, new Uint8Array(await blob.arrayBuffer())); } catch { img = null; } }
+        }
+        const name = providerName(e?.provider || it.provider);
+        d = {
+          w: 595, h: 842,
+          draw: (pg, x, y, pw, ph) => {
+            const k = pw / 595;
+            const pad = 48 * k;
+            pg.drawRectangle({ x, y, width: pw, height: ph, color: rgb(0.961, 0.945, 0.910) });
+            pg.drawRectangle({ x: x + pad, y: y + ph - pad - 5 * k, width: 48 * k, height: 5 * k, color: rgb(0.784, 0.196, 0.118) });
+            pg.drawText(name, { x: x + pad, y: y + ph - pad - 44 * k, size: 30 * k, font: bold, color: rgb(0.078, 0.071, 0.063) });
+            let top = y + ph - pad - 70 * k;
+            if (img) {
+              const iw = pw - pad * 2;
+              const ih = (iw / img.width) * img.height;
+              pg.drawImage(img, { x: x + pad, y: top - ih, width: iw, height: ih });
+              top -= ih + 28 * k;
+            }
+            const size = 12 * k;
+            const text = e ? e.url : 'This link can no longer be shown.';
+            const lines = [];
+            let line = '';
+            for (const ch of text) {
+              if (font.widthOfTextAtSize(line + ch, size) > pw - pad * 2) { lines.push(line); line = ''; }
+              line += ch;
+            }
+            if (line) lines.push(line);
+            lines.slice(0, 6).forEach((l, n) => pg.drawText(l, { x: x + pad, y: top - size - n * size * 1.5, size, font, color: rgb(0.227, 0.208, 0.184) }));
+            if (!e) return;
+            const note = `Open this link to view the post on ${name}.`;
+            const ny = top - size - Math.min(lines.length, 6) * size * 1.5 - 14 * k;
+            pg.drawText(note, { x: x + pad, y: ny, size: 11 * k, font, color: rgb(0.361, 0.337, 0.302) });
+            linkAnnot(pg, [x, y, x + pw, y + ph], e.url);
           },
         };
       }

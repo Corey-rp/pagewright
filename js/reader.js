@@ -3,6 +3,9 @@
 //   format 'media' (new uploads, cloud): each page is an image or a video
 // Video pages show a poster and play button, play inline with controls, pause when their page
 // turns away, and keep pointer events from reaching page-flip so the controls never turn a page.
+// Link pages (social posts) show a click-to-load card; the provider iframe is created only after
+// a click (or when "load automatically this session" is ticked) and taken out again when the page
+// turns away or scrolls far off. The iframe src is always rebuilt from the validated post id.
 // Two reading modes (remembered in localStorage): 'horizontal' (the page-flip book) and
 // 'vertical' (pages stacked in a scrolling column, lazy-loaded with IntersectionObserver).
 // Deep zoom: above 150% the visible pages swap to their full-resolution originals (image file,
@@ -15,6 +18,7 @@ import { openShareDialog } from './share.js';
 import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from './data.js';
 import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
+import { PROVIDERS, embedFrom, providerName, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
 const MIN_PAGE_W = 240; // the book shows single pages when it is narrower than 2x this
@@ -226,12 +230,17 @@ export class Reader {
         page.setAttribute('role', 'group');
         page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: video${m.duration ? `, ${formatDuration(m.duration)}` : ''}`);
         sheet.append(this.videoBox(i, m));
+      } else if (m?.type === 'embed') {
+        page.classList.add('pw-page--embed');
+        page.setAttribute('role', 'group');
+        page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${providerName(m.embed?.provider)} post`);
+        sheet.append(this.embedBox(i, m));
       } else {
         page.setAttribute('role', 'img');
         page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
       }
-      if (m?.type === 'video') {
-        // poster is part of the video box
+      if (m?.type === 'video' || m?.type === 'embed') {
+        // poster / card is part of the box
       } else if (this.thumbUrls[i]) {
         const img = new Image();
         img.className = 'pw-thumb';
@@ -317,6 +326,74 @@ export class Reader {
       const v = $('video', this.pageEls[i]);
       if (v && !v.paused) v.pause();
     });
+  }
+
+  // ---------------------------------------------------------------- link (embed) pages
+  embedBox(i, m) {
+    const box = document.createElement('div');
+    box.className = 'pw-embed';
+    const e = embedFrom(m.embed);
+    if (!e) {
+      box.innerHTML = '<div class="pw-embed__card"><p class="pw-embed__note">This link can no longer be shown.</p></div>';
+      return box;
+    }
+    const P = PROVIDERS[e.provider];
+    const name = P.name;
+    const thumb = P.thumb?.(e);
+    box.dataset.provider = e.provider;
+    box.style.setProperty('--ar', String(P.aspect(e)));
+    box.innerHTML = `
+      <div class="pw-embed__card">
+        ${thumb ? `<img class="pw-embed__thumb" src="${esc(thumb)}" alt="" referrerpolicy="no-referrer" loading="lazy" draggable="false">` : ''}
+        <p class="pw-embed__provider">${glyph(e.provider)}<span>${esc(name)}</span></p>
+        <p class="pw-embed__url">${esc(e.url)}</p>
+        <p class="pw-embed__note">Loads content from ${esc(name)}, which may set cookies.</p>
+        <button class="btn btn--primary pw-embed__load" type="button">Load ${esc(name)} post</button>
+        <label class="pw-embed__auto"><input type="checkbox" ${autoLoad(e.provider) ? 'checked' : ''}><span>Load ${esc(name)} automatically this session</span></label>
+      </div>`;
+    // Like video pages: presses on the card or the player never start a page turn.
+    for (const type of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click', 'dblclick']) {
+      box.addEventListener(type, (ev) => {
+        ev.stopPropagation();
+        if (type === 'click' && ev.target.closest('.pw-embed__load')) this.loadEmbed(i, box, true);
+      }, { passive: true });
+    }
+    $('.pw-embed__auto input', box).addEventListener('change', (ev) => {
+      setAutoLoad(e.provider, ev.target.checked);
+      $$(`.pw-embed[data-provider="${e.provider}"] .pw-embed__auto input`, this.root).forEach((c) => { c.checked = ev.target.checked; });
+      if (ev.target.checked) this.schedule();
+    });
+    return box;
+  }
+
+  loadEmbed(i, box, focus = false) {
+    if (!box || $('iframe', box)) return;
+    const e = embedFrom(this.media[i]?.embed);
+    if (!e) return;
+    const P = PROVIDERS[e.provider];
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-embed__frame';
+    const f = document.createElement('iframe');
+    f.src = P.src(e); // built from the validated id, never the stored URL text
+    f.title = `${P.name} post on page ${i + 1}`;
+    f.setAttribute('sandbox', SANDBOX);
+    f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    f.setAttribute('allow', allowFor(e.provider));
+    f.setAttribute('loading', 'lazy');
+    f.setAttribute('allowfullscreen', '');
+    wrap.append(f);
+    box.append(wrap);
+    box.classList.add('is-loaded');
+    if (focus) f.focus({ preventScroll: true });
+  }
+
+  unloadEmbed(box) {
+    const wrap = box && $('.pw-embed__frame', box);
+    if (!wrap) return;
+    const f = $('iframe', wrap);
+    if (f) f.src = 'about:blank';
+    wrap.parentNode.removeChild(wrap);
+    box.classList.toggle('is-loaded', false);
   }
 
   // ---------------------------------------------------------------- page-flip
@@ -492,6 +569,12 @@ export class Reader {
       if (m.type === 'video') {
         if (p >= a - videoAhead && p <= last + videoAhead) this.attachVideo(p);
         else this.releaseVideo(p);
+        continue;
+      }
+      if (m.type === 'embed') {
+        // Only the open spread keeps a player; turning away goes back to the card.
+        const box = $('.pw-embed', sheet);
+        if (p === a || p === b) { if (box?.dataset.provider && autoLoad(box.dataset.provider)) this.loadEmbed(p, box); } else this.unloadEmbed(box);
         continue;
       }
       const near = p >= a - ahead && p <= last + ahead;
@@ -685,7 +768,7 @@ export class Reader {
 
     this.on(window, 'keydown', (e) => {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
-      if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, [contenteditable="true"]')) return;
+      if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, .pw-embed, [contenteditable="true"]')) return;
       switch (e.key) {
         case 'ArrowLeft': case 'PageUp': this.prev(); break;
         case 'ArrowRight': case 'PageDown': this.next(); break;
@@ -805,7 +888,7 @@ export class Reader {
     this.releaseDeep();
     this.current = cur;
     if (vertical) {
-      this.pageEls.forEach((_, i) => this.releaseVideo(i));
+      this.pageEls.forEach((el, i) => { this.releaseVideo(i); this.unloadEmbed($('.pw-embed', el)); });
       this.els.shield.hidden = true;
       if (!this.vEls) this.buildVertical();
       this.els.vscroll.hidden = false;
@@ -839,6 +922,11 @@ export class Reader {
         el.setAttribute('role', 'group');
         el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: video${m.duration ? `, ${formatDuration(m.duration)}` : ''}`);
         el.append(this.videoBox(i, m));
+      } else if (m?.type === 'embed') {
+        el.classList.add('vpage--embed');
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${providerName(m.embed?.provider)} post`);
+        el.append(this.embedBox(i, m));
       } else {
         el.setAttribute('role', 'img');
         el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
@@ -909,6 +997,11 @@ export class Reader {
     el.dataset.loaded = '1';
     const m = this.media?.[i];
     if (m?.type === 'video') { this.attachVideo(i, $('.pw-media', el)); return; }
+    if (m?.type === 'embed') {
+      const box = $('.pw-embed', el);
+      if (box?.dataset.provider && autoLoad(box.dataset.provider)) this.loadEmbed(i, box);
+      return;
+    }
     if (m) {
       if (!$('img.pw-full', el) && m.src) {
         const img = new Image();
@@ -946,6 +1039,7 @@ export class Reader {
     delete el.dataset.loaded;
     const m = this.media?.[i];
     if (m?.type === 'video') { this.releaseVideo(i, $('.pw-media', el)); return; }
+    if (m?.type === 'embed') { this.unloadEmbed($('.pw-embed', el)); return; }
     $('img.pw-full', el)?.remove();
     if (this.vJobs.has(i)) { this.vJobs.get(i).cancel(); this.vJobs.delete(i); }
     $$('canvas.pw-canvas', el).forEach((c) => { c.width = 0; c.height = 0; c.remove(); });
@@ -970,7 +1064,7 @@ export class Reader {
     if (this.zoom > DEEP_ZOOM) {
       if (this.mode === 'vertical') want = [this.current - 1, this.current, this.current + 1].filter((i) => this.vEls?.[i]?.dataset.loaded);
       else want = this.spread(this.current).filter((i) => i !== null);
-      want = want.filter((i) => i >= 0 && i < this.n && this.media[i].type !== 'video' && this.media[i].original);
+      want = want.filter((i) => i >= 0 && i < this.n && this.media[i].type === 'image' && this.media[i].original);
     }
     for (const i of [...this.deep.keys()]) if (!want.includes(i)) this.releaseDeep(i);
     want.forEach((i) => this.loadDeep(i));

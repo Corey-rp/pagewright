@@ -8,6 +8,8 @@
 //   thumbs key id -> Blob[] (one small JPEG per page, 'pdf' format only)
 //   pages  key id -> [{ type, blob, mime, thumb, poster, width, height, duration, orig }] ('media' only)
 //          orig = { key, page, width, height, mime } points into originals[key], or null
+//          type 'embed' (a social post) has no blobs: { type: 'embed', embed: { provider, id, url } }.
+//          Stored inside the same record, so no version bump was needed for it.
 //   originals key id -> Blob[] (v3: full-resolution source files, each stored once; a source PDF
 //          is shared by all of its pages). Publications saved before v3 have none.
 
@@ -105,16 +107,63 @@ export async function getPub(id) {
   }
 }
 
+/** One page from media.js (or a link page) as stored in the pages store. */
+function toStored(p, keyOf) {
+  if (p.type === 'embed') return { type: 'embed', embed: { provider: p.embed.provider, id: p.embed.id, url: p.embed.url } };
+  return {
+    type: p.type, blob: p.blob, mime: p.mime, thumb: p.thumb, poster: p.poster,
+    width: p.width, height: p.height, duration: p.duration,
+    orig: p.orig?.blob ? { key: keyOf(p.orig.blob), page: p.orig.page ?? null, width: p.orig.width || null, height: p.orig.height || null, mime: p.orig.mime } : null,
+  };
+}
+
+/** Pages of a local 'media' publication for the page editor: { items, revoke }. */
+export async function getEditablePages(pub) {
+  const [list = [], blobs = []] = await tx(['pages', 'originals'], 'readonly', (t) => Promise.all([
+    reqP(t.objectStore('pages').get(pub.id)), reqP(t.objectStore('originals').get(pub.id)),
+  ]).then((r) => r.map((x) => x || [])));
+  const urls = [];
+  const url = (b) => { if (!b) return ''; const u = URL.createObjectURL(b); urls.push(u); return u; };
+  const items = list.map((e, i) => ({
+    existing: { local: e, blobs }, type: e.type, embed: e.embed, thumbUrl: url(e.thumb || e.poster),
+    width: e.width, height: e.height, duration: e.duration,
+    label: e.type === 'embed' ? `${e.embed?.url || 'Link'}` : `Published page ${i + 1}`,
+  }));
+  return { items, revoke: () => urls.forEach((u) => URL.revokeObjectURL(u)) };
+}
+
+/**
+ * Replaces the pages of a local publication with `items` (kept pages from getEditablePages and
+ * new pages from media.js, in their new order) and sets the cover made from the first page.
+ */
+export async function replaceMediaPages(pub, items, coverBlob) {
+  const blobs = [];
+  const keyOf = (b) => { let k = blobs.indexOf(b); if (k < 0) { k = blobs.length; blobs.push(b); } return k; };
+  const stored = items.map((it) => {
+    if (!it.existing) return toStored(it, keyOf);
+    const e = it.existing.local;
+    if (e.type === 'embed' || !e.orig) return e;
+    const ob = it.existing.blobs[e.orig.key];
+    return { ...e, orig: ob ? { ...e.orig, key: keyOf(ob) } : null };
+  });
+  const first = stored[0] || {};
+  await tx(['pubs', 'pages', 'originals'], 'readwrite', async (t) => {
+    const ps = t.objectStore('pubs');
+    const rec = await reqP(ps.get(pub.id));
+    if (!rec) throw new Error('This publication is no longer in browser storage.');
+    ps.put({ ...rec, pages: stored.length, cover: coverBlob || rec.cover, pageWidth: first.width || 0, pageHeight: first.height || 0 });
+    t.objectStore('pages').put(stored, pub.id);
+    if (blobs.length) t.objectStore('originals').put(blobs, pub.id); else t.objectStore('originals').delete(pub.id);
+  });
+  if (coverUrls.has(pub.id)) { URL.revokeObjectURL(coverUrls.get(pub.id)); coverUrls.delete(pub.id); }
+}
+
 /** Saves a publication made of image/video pages (see js/media.js). `original` is optional. */
 export async function saveMediaPub(meta, pages, coverBlob, original) {
   const record = { ...meta, format: 'media', cover: coverBlob, createdAt: Date.now() };
   const blobs = [];
   const keyOf = (b) => { let k = blobs.indexOf(b); if (k < 0) { k = blobs.length; blobs.push(b); } return k; };
-  const stored = pages.map((p) => ({
-    type: p.type, blob: p.blob, mime: p.mime, thumb: p.thumb, poster: p.poster,
-    width: p.width, height: p.height, duration: p.duration,
-    orig: p.orig?.blob ? { key: keyOf(p.orig.blob), page: p.orig.page ?? null, width: p.orig.width || null, height: p.orig.height || null, mime: p.orig.mime } : null,
-  }));
+  const stored = pages.map((p) => toStored(p, keyOf));
   await tx(['pubs', 'files', 'pages', 'originals'], 'readwrite', (t) => {
     t.objectStore('pubs').put(record);
     t.objectStore('pages').put(stored, meta.id);
@@ -133,7 +182,9 @@ export async function getLocalPages(pub) {
   const url = (b) => { if (!b) return ''; const u = URL.createObjectURL(b); urls.push(u); return u; };
   const origUrls = new Map();
   const origUrl = (k) => { if (!origUrls.has(k)) origUrls.set(k, url(blobs[k])); return origUrls.get(k); };
-  const pages = list.map((p) => ({
+  const pages = list.map((p) => (p.type === 'embed' ? {
+    type: 'embed', embed: { ...p.embed }, src: '', thumb: '', poster: '', width: null, height: null, original: null,
+  } : {
     type: p.type, src: url(p.blob), thumb: url(p.thumb), poster: url(p.poster),
     width: p.width, height: p.height, duration: p.duration, mime: p.mime,
     original: p.orig && blobs[p.orig.key] ? {
