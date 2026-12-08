@@ -379,9 +379,14 @@ export class Reader {
     f.setAttribute('sandbox', SANDBOX);
     f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     f.setAttribute('allow', allowFor(e.provider));
-    f.setAttribute('loading', 'lazy');
-    f.setAttribute('allowfullscreen', '');
-    wrap.append(f);
+    // No loading="lazy": the reader asked for this post, and the flip layout can make the
+    // browser think the frame is off screen, which delayed it by several seconds.
+    const wait = document.createElement('p');
+    wait.className = 'pw-embed__wait';
+    wait.setAttribute('aria-hidden', 'true');
+    wait.textContent = `Loading ${P.name} post…`;
+    f.addEventListener('load', () => wrap.classList.add('is-ready'), { once: true });
+    wrap.append(wait, f);
     box.append(wrap);
     box.classList.add('is-loaded');
     if (focus) f.focus({ preventScroll: true });

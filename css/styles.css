@@ -591,7 +591,13 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 .pw-embed__auto input { accent-color: var(--red); width: 16px; height: 16px; margin: 1px 0 0; flex: none; }
 .pw-embed.is-loaded .pw-embed__card { display: none; }
 .pw-embed__frame { width: min(100%, 88cqh * var(--ar, 1.7778)); aspect-ratio: var(--ar, 1.7778); max-height: 100%; background: var(--ink); }
-.pw-embed__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.pw-embed__frame iframe { position: relative; display: block; width: 100%; height: 100%; border: 0; }
+.pw-embed__frame { position: relative; }
+.pw-embed__wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font: 500 .9rem/1.4 var(--sans); color: var(--paper); pointer-events: none; }
+.pw-embed[data-provider="spotify"] .pw-embed__wait, .pw-embed[data-provider="soundcloud"] .pw-embed__wait, .pw-embed[data-provider="x"] .pw-embed__wait { color: var(--muted); }
+.pw-embed__frame.is-ready .pw-embed__wait { display: none; }
+@media (prefers-reduced-motion: no-preference) { .pw-embed__wait { animation: pw-wait 1.4s ease-in-out infinite alternate; } }
+@keyframes pw-wait { from { opacity: .45; } to { opacity: 1; } }
 .pw-embed[data-provider="spotify"] .pw-embed__frame, .pw-embed[data-provider="soundcloud"] .pw-embed__frame, .pw-embed[data-provider="x"] .pw-embed__frame { background: transparent; }
 .vpage--embed > .pw-num { display: none; }
 
