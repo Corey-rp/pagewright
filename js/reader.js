@@ -163,11 +163,14 @@ export class Reader {
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
           ${btn('thumbs', 'Page overview', 'grid', 'aria-expanded="false"')}
           ${p.source === 'cloud' && !this.embed ? `${btn('pins', 'Show pinned comments', 'chat', 'hidden aria-pressed="true"', 'pin-toggle')}${btn('pin-add', 'Pin a comment to a page', 'pin', 'hidden aria-pressed="false"')}` : ''}
-          ${canShare ? btn('share', 'Share', 'share') : ''}
-          ${btn('mode', 'Vertical scrolling', 'rows', `aria-pressed="${vertical}"`)}
-          ${allowDownload ? btn('download', 'Download', 'download') : ''}
-          ${this.embed ? '' : btn('sound', 'Page-turn sound', this.soundOn ? 'sound-on' : 'sound-off', `aria-pressed="${this.soundOn}"`, 'hide-sm')}
-          ${fsEnabled() ? btn('fullscreen', 'Enter full screen', 'expand') : ''}
+          ${btn('more', 'More options', 'more', 'aria-expanded="false" aria-haspopup="true"', 'reader-more__btn')}
+          <div class="reader-more">
+            ${canShare ? btn('share', 'Share', 'share') : ''}
+            ${btn('mode', 'Vertical scrolling', 'rows', `aria-pressed="${vertical}"`)}
+            ${allowDownload ? btn('download', 'Download', 'download') : ''}
+            ${this.embed ? '' : btn('sound', 'Page-turn sound', this.soundOn ? 'sound-on' : 'sound-off', `aria-pressed="${this.soundOn}"`)}
+            ${fsEnabled() ? btn('fullscreen', 'Enter full screen', 'expand') : ''}
+          </div>
         </div>
       </header>
       <div class="reader-stage">
@@ -753,7 +756,10 @@ export class Reader {
       }
       const b = e.target.closest('[data-act]');
       if (!b || b.disabled) return;
+      // Phones: the menu closes once one of its items is used (toggles show their state there).
+      if (b.dataset.act !== 'more' && b.closest('.reader-more')) this.toggleMore(false, false);
       switch (b.dataset.act) {
+        case 'more': this.toggleMore(); break;
         case 'prev': this.prev(); break;
         case 'next': this.next(); break;
         case 'mode': this.setMode(this.mode === 'vertical' ? 'horizontal' : 'vertical'); break;
@@ -780,6 +786,10 @@ export class Reader {
       }
     });
 
+    this.on(document, 'pointerdown', (e) => {
+      if (!e.target.closest?.('.reader-more, [data-act="more"]')) this.toggleMore(false, false);
+    });
+
     this.on(this.els.slider, 'input', () => {
       this.els.counter.textContent = `${this.els.slider.value} / ${this.n}`;
     });
@@ -799,6 +809,7 @@ export class Reader {
         case '-': case '_': this.zoomStep(-1); break;
         case '0': this.setZoom(1); break;
         case 'Escape':
+          if (this.toggleMore(false)) break;
           if (this.pins?.escape()) break;
           if (this.closePanels()) break;
           if (this.zoom > 1) { this.setZoom(1); break; }
@@ -883,6 +894,21 @@ export class Reader {
       e.preventDefault();
       this.zoomStep(e.deltaY < 0 ? 1 : -1);
     }, { passive: false });
+  }
+
+  /** Phones: the More menu holding share, reading mode, download, sound and full screen. */
+  toggleMore(force, refocus = true) {
+    const btn = $('[data-act="more"]', this.root);
+    const menu = $('.reader-more', this.root);
+    if (!btn || !menu) return false;
+    const wasOpen = menu.classList.contains('is-open');
+    const open = force ?? !wasOpen;
+    if (open === wasOpen) return false;
+    menu.classList.toggle('is-open', open);
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) $('button:not([disabled])', menu)?.focus({ preventScroll: true });
+    else if (refocus) btn.focus({ preventScroll: true });
+    return true;
   }
 
   prev() {
