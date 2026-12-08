@@ -813,3 +813,5 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 
 /* Spotify lists (playlist, album, show) switch to their compact player below about 352px tall. */
 .pw-embed[data-provider="spotify"]:is([data-kind="playlist"], [data-kind="album"], [data-kind="show"]) .pw-embed__frame { min-height: min(352px, 100%); }
+/* Instagram is laid out at a fixed size and scaled (reader.js fitEmbed): white behind it, not ink. */
+.pw-embed[data-provider="instagram"] .pw-embed__frame { background: #fff; }

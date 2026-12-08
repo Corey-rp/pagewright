@@ -29,6 +29,9 @@ const DEEP_MAX_EDGE = 4096; // long-edge cap for deep-zoom renders
 const THUMB_PX = 200;
 const MODE_KEY = 'pw:readMode';
 const V_GAP = 24; // px between pages in vertical mode
+// Players laid out at a fixed size (CSS px) and scaled to the page: Instagram's player is at
+// least 326px wide and its height grows with that width, so it scrolls in a smaller frame.
+const EMBED_LAYOUT = { instagram: [340, 600] };
 const readMode = () => { try { return localStorage.getItem(MODE_KEY) === 'vertical' ? 'vertical' : 'horizontal'; } catch { return 'horizontal'; } };
 
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -402,7 +405,28 @@ export class Reader {
     wrap.append(wait, f);
     box.append(wrap);
     box.classList.add('is-loaded');
+    if (EMBED_LAYOUT[e.provider]) { wrap.dataset.fit = ''; this.fitEmbed(wrap); }
     if (focus) f.focus({ preventScroll: true });
+  }
+
+  /**
+   * Players with a fixed layout (EMBED_LAYOUT) are laid out at that size and scaled to fit the
+   * page, so a post shows in full instead of scrolling inside a frame too small for it.
+   * clientWidth/clientHeight are layout sizes, so reader zoom does not affect them.
+   */
+  fitEmbed(wrap) {
+    const box = wrap.parentNode;
+    const f = $('iframe', wrap);
+    const size = box && EMBED_LAYOUT[box.dataset.provider];
+    if (!f || !size) return;
+    const [w, h] = size;
+    const cs = getComputedStyle(box);
+    const availW = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const availH = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (availW <= 0 || availH <= 0) return;
+    const s = Math.min(1, availW / w, availH / h);
+    wrap.style.cssText = `aspect-ratio:auto; width:${Math.floor(w * s)}px; height:${Math.floor(h * s)}px; max-height:none; overflow:hidden;`;
+    f.style.cssText = `position:absolute; left:0; top:0; width:${w}px; height:${h}px; transform:scale(${s}); transform-origin:0 0;`;
   }
 
   unloadEmbed(box) {
@@ -825,6 +849,8 @@ export class Reader {
     // Resize before page-flip's own handler (registered later) so it measures the new width.
     let rafId;
     this.on(window, 'resize', () => {
+      cancelAnimationFrame(this.fitRaf);
+      this.fitRaf = requestAnimationFrame(() => $$('.pw-embed__frame[data-fit]', this.root).forEach((w) => this.fitEmbed(w)));
       if (this.mode === 'vertical') { this.applyColumnWidth(true); return; }
       if (!this.flip) return;
       this.layout();
