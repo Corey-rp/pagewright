@@ -810,3 +810,6 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
   .reader-more .icon-btn[aria-pressed="true"] { background: transparent; color: var(--ink); }
   .reader-more .icon-btn[aria-pressed]::after { order: 1; }
 }
+
+/* Spotify lists (playlist, album, show) switch to their compact player below about 352px tall. */
+.pw-embed[data-provider="spotify"]:is([data-kind="playlist"], [data-kind="album"], [data-kind="show"]) .pw-embed__frame { min-height: min(352px, 100%); }

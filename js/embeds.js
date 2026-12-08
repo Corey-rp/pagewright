@@ -67,7 +67,9 @@ export const PROVIDERS = {
   },
   spotify: {
     name: 'Spotify',
-    aspect: (e) => (e.kind === 'track' || e.kind === 'episode' ? 2.4 : 1),
+    // Track and episode use Spotify's compact player. Lists need about 352px of height before
+    // Spotify shows the track list, so they get a tall frame.
+    aspect: (e) => (e.kind === 'track' || e.kind === 'episode' ? 2.4 : 0.72),
     src: (e) => `https://open.spotify.com/embed/${e.kind}/${e.id}`,
   },
   soundcloud: {
@@ -168,6 +170,22 @@ export function embedFrom(data) {
 }
 
 export const providerName = (p) => PROVIDERS[p]?.name || 'External';
+
+const KIND_WORD = {
+  youtube: (k) => (k === 'short' ? 'Short' : 'video'),
+  vimeo: () => 'video',
+  instagram: (k) => (k === 'reel' ? 'reel' : 'post'),
+  tiktok: () => 'video',
+  x: () => 'post',
+  spotify: (k) => (SP_TYPES.has(k) ? k : 'link'),
+  soundcloud: (k) => (k === 'set' ? 'playlist' : 'track'),
+};
+/** What a link page holds, in words: "Spotify playlist", "Instagram reel", "YouTube video". */
+export function embedLabel(data) {
+  const e = data?.kind ? data : embedFrom(data);
+  const p = e?.provider || data?.provider;
+  return `${providerName(p)} ${KIND_WORD[p]?.(e?.kind) || 'link'}`;
+}
 
 // Simple monochrome glyphs drawn for Pagewright (not brand assets). Stroke style like ui.js icons.
 export const GLYPHS = {

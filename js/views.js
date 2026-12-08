@@ -10,7 +10,7 @@ import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
 import { VideoPlayer } from './player.js';
-import { parseEmbed, PROVIDERS, providerName, glyph } from './embeds.js';
+import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
 import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
 
 const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `${p.pages} page${p.pages === 1 ? '' : 's'}` : '')].filter(Boolean).join(', ');
@@ -266,7 +266,7 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
   const sorter = createSorter($('[data-sorter]', root), {
     items: initial,
     thumb: rowThumb,
-    label: (p) => (p.type === 'embed' ? `${providerName(p.embed?.provider)} post` : p.label || 'Page'),
+    label: (p) => (p.type === 'embed' ? embedLabel(p.embed) : p.label || 'Page'),
     meta: rowMeta,
     warning: (p) => p.warning || '',
     disabled: isBusy,
@@ -332,7 +332,7 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
     sorter.add([{ type: 'embed', embed: e, label: `${name}: ${e.url.replace(/^https:\/\/(www\.)?/, '')}`, source: e.url, warning: null }]);
     linkInput.value = '';
     sorter.say(`${name} link added as page ${sorter.items.length}.`);
-    onFirstFile(null, `${name} post`);
+    onFirstFile(null, embedLabel(e));
   };
   $('[data-add-link]', root).addEventListener('click', addLink);
   linkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } });

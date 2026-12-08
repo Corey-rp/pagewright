@@ -19,7 +19,7 @@ import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from
 import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
 import { Pins } from './pins.js';
-import { PROVIDERS, embedFrom, providerName, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
+import { PROVIDERS, embedFrom, embedLabel, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
 const MIN_PAGE_W = 240; // the book shows single pages when it is narrower than 2x this
@@ -245,7 +245,7 @@ export class Reader {
       } else if (m?.type === 'embed') {
         page.classList.add('pw-page--embed');
         page.setAttribute('role', 'group');
-        page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${providerName(m.embed?.provider)} post`);
+        page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${embedLabel(m.embed)}`);
         sheet.append(this.embedBox(i, m));
       } else {
         page.setAttribute('role', 'img');
@@ -353,6 +353,7 @@ export class Reader {
     const name = P.name;
     const thumb = P.thumb?.(e);
     box.dataset.provider = e.provider;
+    box.dataset.kind = e.kind;
     box.style.setProperty('--ar', String(P.aspect(e)));
     box.innerHTML = `
       <div class="pw-embed__card">
@@ -360,7 +361,7 @@ export class Reader {
         <p class="pw-embed__provider">${glyph(e.provider)}<span>${esc(name)}</span></p>
         <p class="pw-embed__url">${esc(e.url)}</p>
         <p class="pw-embed__note">Loads content from ${esc(name)}, which may set cookies.</p>
-        <button class="btn btn--primary pw-embed__load" type="button">Load ${esc(name)} post</button>
+        <button class="btn btn--primary pw-embed__load" type="button">Load ${esc(embedLabel(e))}</button>
         <label class="pw-embed__auto"><input type="checkbox" ${autoLoad(e.provider) ? 'checked' : ''}><span>Load ${esc(name)} automatically this session</span></label>
       </div>`;
     // Like video pages: presses on the card or the player never start a page turn.
@@ -387,7 +388,7 @@ export class Reader {
     wrap.className = 'pw-embed__frame';
     const f = document.createElement('iframe');
     f.src = P.src(e); // built from the validated id, never the stored URL text
-    f.title = `${P.name} post on page ${i + 1}`;
+    f.title = `${embedLabel(e)} on page ${i + 1}`;
     f.setAttribute('sandbox', SANDBOX);
     f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     f.setAttribute('allow', allowFor(e.provider));
@@ -396,7 +397,7 @@ export class Reader {
     const wait = document.createElement('p');
     wait.className = 'pw-embed__wait';
     wait.setAttribute('aria-hidden', 'true');
-    wait.textContent = `Loading ${P.name} post…`;
+    wait.textContent = `Loading ${embedLabel(e)}…`;
     f.addEventListener('load', () => wrap.classList.add('is-ready'), { once: true });
     wrap.append(wait, f);
     box.append(wrap);
@@ -972,7 +973,7 @@ export class Reader {
       } else if (m?.type === 'embed') {
         el.classList.add('vpage--embed');
         el.setAttribute('role', 'group');
-        el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${providerName(m.embed?.provider)} post`);
+        el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${embedLabel(m.embed)}`);
         el.append(this.embedBox(i, m));
       } else {
         el.setAttribute('role', 'img');
