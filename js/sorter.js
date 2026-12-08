@@ -28,6 +28,15 @@ export function moveBefore(items, idx, before) {
   return moveBlock(items, idx, before - shift);
 }
 
+/** Shortens a long label in the middle so the start (page number) and the file extension both stay visible. */
+function shortLabel(s, max = 34) {
+  if (s.length <= max) return s;
+  const ext = (s.match(/\.[a-z0-9]{2,5}$/i) || [''])[0];
+  const keep = max - ext.length - 1;
+  const head = Math.ceil(keep * 0.65);
+  return `${s.slice(0, head)}…${s.slice(s.length - ext.length - (keep - head), s.length)}`;
+}
+
 export function createSorter(host, opts) {
   const { thumb, label, meta, warning = () => '', onChange = () => {}, disabled = () => false } = opts;
   let items = [...(opts.items || [])];
@@ -78,7 +87,7 @@ export function createSorter(host, opts) {
       <label class="sort-item__check"><input type="checkbox" data-select ${selected.has(it) ? 'checked' : ''}><span class="vh">Select page ${i + 1}</span></label>
       <span class="sort-item__thumb">${thumb(it, i)}</span>
       <span class="sort-item__text">
-        <strong><span class="sort-item__num">${i + 1}</span><span class="sort-item__label">${esc(lab)}</span></strong>
+        <strong><span class="sort-item__num">${i + 1}</span><span class="sort-item__label" title="${esc(lab)}">${esc(view === 'list' ? lab : shortLabel(lab, 24))}</span></strong>
         <span class="meta">${meta(it, i)}</span>
         ${w ? `<span class="page-row__warn">${esc(w)}</span>` : ''}
         <span class="page-row__bar" hidden><span></span></span>

@@ -149,7 +149,7 @@ async function processPdf(file, onStep, maxBytes) {
       const thumb = await scaledBlob(canvas, canvas.width, canvas.height, THUMB_EDGE);
       pages.push({
         type: 'image', blob, mime: blob.type, ext: extFor(blob), width: canvas.width, height: canvas.height,
-        thumb: thumb.blob, poster: null, duration: null, label: `${file.name}, page ${i}`, source: file.name,
+        thumb: thumb.blob, poster: null, duration: null, label: `Page ${i} · ${file.name}`, source: file.name,
         orig: keep ? { blob: file, mime: 'application/pdf', ext: 'pdf', width: Math.round(vp.width), height: Math.round(vp.height), page: i - 1 } : null,
         warning: !keep && i === 1 ? ORIGINAL_TOO_LARGE : null,
       });

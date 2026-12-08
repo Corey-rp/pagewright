@@ -237,6 +237,7 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
   const panel = $('.pages-panel', root);
   let preparing = Promise.resolve();
   let destroyed = false;
+  const editing = initial.some((p) => p.existing); // editing a published book, not a new one
   const urls = new Map();
   const thumbUrl = (p) => {
     if (p.thumbUrl) return p.thumbUrl;
@@ -249,9 +250,12 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
     return t ? `<img src="${esc(t)}" alt="" referrerpolicy="no-referrer" draggable="false">` : glyph(p.embed?.provider);
   };
   const rowMeta = (p) => {
-    if (p.type === 'embed') return `Link, ${esc(providerName(p.embed?.provider))}`;
-    const kind = p.type === 'video' ? `Video${p.duration ? `, ${formatDuration(p.duration)}` : ''}` : 'Image';
-    return `${kind}${p.width ? `, ${p.width} x ${p.height}` : ''}${p.blob ? `, ${formatBytes(p.blob.size)}` : ''}${p.existing ? ', published' : ''}`;
+    if (p.type === 'embed') return `${!p.existing && editing ? '<span class="tag-new">New</span> ' : ''}Link`;
+    const kind = p.type === 'video' ? `Video${p.duration ? ` · ${formatDuration(p.duration)}` : ''}` : ''; // the label already says what an image is
+    const parts = [kind, p.width ? `${p.width}×${p.height}` : '', p.blob ? formatBytes(p.blob.size) : ''].filter(Boolean);
+    // On the edit page, pages added in this session are marked so they stand out from published ones.
+    const isNew = !p.existing && editing;
+    return `${isNew ? '<span class="tag-new">New</span> ' : ''}${parts.join(' · ')}`;
   };
   const count = () => {
     const n = sorter.items.length;
@@ -599,8 +603,11 @@ export async function doc(main, id) {
       ${p.credits?.length ? `<div class="doc__credits"><p class="footer-heading">Photography in this publication</p><ul>
         ${p.credits.map((c) => `<li><a href="${esc(c.page)}" rel="noopener">${esc(c.name)}</a> on Unsplash</li>`).join('')}</ul></div>` : ''}
     </div>
-  </article>`;
+  </article>
+  ${p.source === 'cloud' && p.status !== 'draft' ? '<section class="wrap comments" data-comments aria-labelledby="comments-h"></section>' : ''}`;
   bindShare(main);
+  const commentsSlot = $('[data-comments]', main);
+  if (commentsSlot) mountComments(commentsSlot, p, user, isOwner);
   if (p.source === 'cloud' && p.publisherHandle) {
     // The publisher's social links (needs 0003_socials.sql; quietly absent without it).
     cloud().then((c) => c.getProfileByHandle(p.publisherHandle)).then((prof) => {
@@ -622,6 +629,148 @@ export async function doc(main, id) {
       toast(`Could not delete: ${err.message}`);
     }
   });
+}
+
+// ------------------------------------------------------------------ comments
+const COMMENT_MAX = 1000;
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+function timeAgo(iso) {
+  let v = (new Date(iso).getTime() - Date.now()) / 1000;
+  const steps = [[60, 'second'], [60, 'minute'], [24, 'hour'], [7, 'day'], [4.35, 'week'], [12, 'month'], [Infinity, 'year']];
+  for (const [n, unit] of steps) {
+    if (Math.abs(v) < n) return unit === 'second' ? 'just now' : rtf.format(Math.round(v), unit);
+    v /= n;
+  }
+  return formatDate(iso);
+}
+
+/**
+ * The comment thread under a cloud publication: list, form for signed-in readers, delete for
+ * authors and the publisher, and the publisher's on/off switch. Hidden entirely when the
+ * database has no comments table yet (0004_comments.sql not run).
+ */
+async function mountComments(slot, p, user, isOwner) {
+  let data;
+  try {
+    data = await (await cloud()).getComments(p.id);
+  } catch (err) {
+    console.error(err);
+    slot.innerHTML = '<p class="notice">Comments could not be loaded right now.</p>';
+    return;
+  }
+  if (!data) { slot.hidden = true; return; }
+  let { allowed, items } = data;
+  const pageMax = p.kind === 'video' ? 0 : Number(p.pages) || 0;
+
+  const itemHtml = (c) => {
+    const mine = user && c.author === user.id;
+    const who = c.handle ? `<a href="#/u/${esc(c.handle)}">${esc(c.name)}</a>` : esc(c.name);
+    const onPage = c.page && pageMax ? ` <a class="comment__page" href="#/read/${esc(p.id)}/${c.page}">on page ${c.page}</a>` : '';
+    return `<li class="comment" data-id="${esc(c.id)}">
+      <span class="avatar avatar--sm" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase() || '?')}</span>
+      <div class="comment__main">
+        <p class="comment__head"><strong>${who}</strong>${p.owner === c.author ? ' <span class="comment__badge">Publisher</span>' : ''}${onPage}
+          <time datetime="${esc(c.date)}" title="${esc(new Date(c.date).toLocaleString())}">${esc(timeAgo(c.date))}</time></p>
+        <p class="comment__body">${esc(c.body)}</p>
+        ${mine || isOwner ? `<button class="text-link comment__del" type="button" data-del>${mine ? 'Delete' : 'Remove'}</button>` : ''}
+      </div>
+    </li>`;
+  };
+
+  const formHtml = () => {
+    if (!allowed) return `<p class="comments__off">${isOwner ? 'Comments are off. Readers cannot add new ones.' : 'The publisher has turned comments off.'}</p>`;
+    if (!user) return '<p class="comments__signin"><a href="#/signin" data-signin>Sign in</a> or <a href="#/signin/create" data-signin>create a free account</a> to join the conversation.</p>';
+    return `<form class="comments__form" novalidate>
+      <label class="vh" for="comment-body">Your comment</label>
+      <textarea id="comment-body" name="body" rows="3" maxlength="${COMMENT_MAX}" placeholder="Add a comment..." required></textarea>
+      <div class="comments__row">
+        ${pageMax > 1 ? `<label class="comments__pagefield">About page <input type="number" name="page" min="1" max="${pageMax}" inputmode="numeric" placeholder="any"></label>` : ''}
+        <span class="meta" data-left aria-live="polite"></span>
+        <button class="btn btn--primary" type="submit" disabled>Post</button>
+      </div>
+      <p class="link-error" role="alert" hidden></p>
+    </form>`;
+  };
+
+  const bindForm = () => {
+    $$('[data-signin]', slot).forEach((a) => a.addEventListener('click', () => rememberReturn(`#/doc/${p.id}`)));
+    const form = $('.comments__form', slot);
+    if (!form) return;
+    const ta = form.elements.body;
+    const btn = $('button[type=submit]', form);
+    const left = $('[data-left]', form);
+    const err = $('.link-error', form);
+    const sync = () => {
+      const n = ta.value.trim().length;
+      btn.disabled = !n || n > COMMENT_MAX;
+      left.textContent = n > COMMENT_MAX - 150 ? `${COMMENT_MAX - n} left` : '';
+    };
+    ta.addEventListener('input', sync);
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (btn.disabled) return;
+      const pg = form.elements.page ? parseInt(form.elements.page.value, 10) : NaN;
+      btn.disabled = true;
+      err.hidden = true;
+      try {
+        const c = await (await cloud()).addComment(p.id, ta.value, Number.isInteger(pg) && pg >= 1 && pg <= pageMax ? pg : null);
+        items = [...items, c];
+        render();
+        toast('Comment posted');
+        $(`.comment[data-id="${CSS.escape(c.id)}"]`, slot)?.scrollIntoView({ block: 'nearest' });
+      } catch (ex) {
+        err.textContent = ex.message || 'Could not post your comment.';
+        err.hidden = false;
+        btn.disabled = false;
+      }
+    });
+  };
+
+  const render = () => {
+    slot.innerHTML = `
+      <div class="comments__top">
+        <h2 id="comments-h">Comments <span class="meta">${items.length || ''}</span></h2>
+        ${isOwner ? `<label class="comments__toggle"><input type="checkbox" data-allow ${allowed ? 'checked' : ''}> Allow comments</label>` : ''}
+      </div>
+      ${formHtml()}
+      ${items.length ? `<ol class="comments__list">${items.map(itemHtml).join('')}</ol>`
+        : `<p class="comments__empty">${allowed ? 'No comments yet.' : ''}</p>`}`;
+    bindForm();
+  };
+
+  slot.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-del]');
+    if (!del) return;
+    const li = del.closest('.comment');
+    if (!window.confirm('Delete this comment? This cannot be undone.')) return;
+    del.disabled = true;
+    try {
+      await (await cloud()).deleteComment(li.dataset.id);
+      items = items.filter((c) => c.id !== li.dataset.id);
+      render();
+      toast('Comment deleted');
+    } catch (ex) {
+      del.disabled = false;
+      toast(ex.message || 'Could not delete the comment.');
+    }
+  });
+  slot.addEventListener('change', async (e) => {
+    const box = e.target.closest('[data-allow]');
+    if (!box) return;
+    box.disabled = true;
+    try {
+      await (await cloud()).setAllowComments(p.id, box.checked);
+      allowed = box.checked;
+      render();
+      toast(allowed ? 'Comments are on' : 'Comments are off');
+    } catch (ex) {
+      box.checked = !box.checked;
+      box.disabled = false;
+      toast(`Could not change this: ${ex.message}`);
+    }
+  });
+  render();
 }
 
 // ------------------------------------------------------------------ reader / embed

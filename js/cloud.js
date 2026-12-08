@@ -315,6 +315,60 @@ export async function updatePub(id, fields) {
   return normalize(data);
 }
 
+// ------------------------------------------------------------------ comments (0004_comments.sql)
+// "relation does not exist" / "not in the schema cache": the comments migration has not run.
+const missingTable = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|schema cache/i.test(e.message || ''));
+const COMMENT_COLUMNS = 'id, body, page, created_at, author, profiles(handle, display_name)';
+const normComment = (c) => ({
+  id: c.id, body: c.body, page: c.page, date: c.created_at, author: c.author,
+  name: c.profiles?.display_name || c.profiles?.handle || 'Reader', handle: c.profiles?.handle || '',
+});
+
+/**
+ * Comments of a publication, oldest first, plus whether new ones are allowed.
+ * Resolves to null when comments are not set up in this database (migration 0004 not run).
+ */
+export async function getComments(pubId) {
+  await init();
+  const [{ data: rows, error }, { data: pub, error: pubErr }] = await Promise.all([
+    client.from('comments').select(COMMENT_COLUMNS).eq('publication_id', pubId).order('created_at').limit(500),
+    client.from('publications').select('allow_comments').eq('id', pubId).maybeSingle(),
+  ]);
+  if (missingTable(error) || missingColumn(pubErr, /allow_comments/)) return null;
+  if (error) throw error;
+  if (pubErr) throw pubErr;
+  return { allowed: pub?.allow_comments !== false, items: rows.map(normComment) };
+}
+
+export async function addComment(pubId, body, page = null) {
+  await init();
+  if (!session) throw new Error('Sign in to comment.');
+  const text = String(body || '').trim();
+  if (!text) throw new Error('Write something first.');
+  if (text.length > 1000) throw new Error('Comments can be up to 1000 characters.');
+  const row = { publication_id: pubId, body: text, page: Number.isInteger(page) && page > 0 ? page : null };
+  const { data, error } = await client.from('comments').insert(row).select(COMMENT_COLUMNS).single();
+  if (error) {
+    if (/row-level security/i.test(error.message || '')) throw new Error('Comments are turned off for this publication.');
+    throw error;
+  }
+  return normComment(data);
+}
+
+export async function deleteComment(id) {
+  await init();
+  // .select() returns the deleted rows, so a delete that RLS silently blocked is reported.
+  const { data, error } = await client.from('comments').delete().eq('id', id).select('id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('You can only delete your own comments, or comments on your publications.');
+}
+
+export async function setAllowComments(pubId, allowed) {
+  await init();
+  const { error } = await client.from('publications').update({ allow_comments: !!allowed }).eq('id', pubId);
+  if (error) throw error;
+}
+
 async function removeFolder(folder) {
   const bucket = client.storage.from(SUPABASE_BUCKET);
   for (let guard = 0; guard < 20; guard++) {
@@ -353,7 +407,11 @@ export async function getEditablePages(pub) {
     existing: { row: r }, type: r.type, thumbUrl: publicUrl(r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '')),
     width: r.width, height: r.height, duration: r.duration_s,
     embed: r.type === 'embed' ? { provider: r.embed_provider, id: r.embed_id, url: r.embed_url } : null,
-    label: r.type === 'embed' ? (r.embed_url || 'Link') : `Published page ${i + 1}`,
+    // Labels describe the page itself, not its old position (which changes as pages move).
+    label: r.type === 'embed' ? (r.embed_url || 'Link')
+      : r.type === 'video' ? 'Video'
+      : Number.isInteger(r.original_page) ? `PDF page ${r.original_page + 1}`
+      : 'Photo',
   }));
   return { items, revoke() {} };
 }

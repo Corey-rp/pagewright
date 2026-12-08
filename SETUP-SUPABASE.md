@@ -97,6 +97,15 @@ To add social posts as pages and social links on profiles, open the SQL Editor, 
 
 Until you run it, everything else keeps working: profiles show no social links, and publishing a book that contains a link page stops with a message that names this file.
 
+## Updating an existing install: run 0004_comments.sql
+
+To let readers comment on publications, paste the contents of `supabase/migrations/0004_comments.sql` into the SQL Editor and run it once (after 0003). It is safe to run again and changes nothing outside the `pagewright` schema:
+
+- `pagewright.publications`: adds `allow_comments` (on by default), which the owner can switch off on the publication page.
+- `pagewright.comments`: a new table (up to 1000 characters per comment, optional page number). Anyone can read comments on published publications; signed-in users can comment where comments are on; a comment can be deleted by its author or by the publication's owner; comments cannot be edited. A trigger limits each person to 5 comments a minute and 200 a day.
+
+Until you run it, the comments section is simply not shown.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.
