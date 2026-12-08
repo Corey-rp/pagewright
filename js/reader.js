@@ -29,9 +29,21 @@ const DEEP_MAX_EDGE = 4096; // long-edge cap for deep-zoom renders
 const THUMB_PX = 200;
 const MODE_KEY = 'pw:readMode';
 const V_GAP = 24; // px between pages in vertical mode
-// Players laid out at a fixed size (CSS px) and scaled to the page: Instagram's player is at
-// least 326px wide and its height grows with that width, so it scrolls in a smaller frame.
-const EMBED_LAYOUT = { instagram: [340, 600] };
+// Players laid out at a width of their own and scaled to the page (see fitEmbed). Instagram's
+// player is never narrower than 326px, and its height depends on the post, which it reports.
+const EMBED_LAYOUT = { instagram: { min: 326, max: 500, origin: 'https://www.instagram.com' } };
+let scrollbarW;
+/** Width of a classic (non-overlay) scrollbar in this browser; 0 on phones. */
+const scrollbarWidth = () => {
+  if (scrollbarW === undefined) {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:absolute; top:-999px; width:100px; height:50px; overflow:scroll;';
+    document.body.append(d);
+    scrollbarW = d.offsetWidth - d.clientWidth;
+    d.remove();
+  }
+  return scrollbarW;
+};
 const readMode = () => { try { return localStorage.getItem(MODE_KEY) === 'vertical' ? 'vertical' : 'horizontal'; } catch { return 'horizontal'; } };
 
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -410,23 +422,30 @@ export class Reader {
   }
 
   /**
-   * Players with a fixed layout (EMBED_LAYOUT) are laid out at that size and scaled to fit the
-   * page, so a post shows in full instead of scrolling inside a frame too small for it.
+   * Players listed in EMBED_LAYOUT are laid out at the page width (within their min and max),
+   * in a frame tall enough that they never scroll, then scaled to fit the page and cropped to
+   * the content height the player reported (data-h). The frame's own height never follows that
+   * report, so the two cannot feed back into each other. The frame is also made one scrollbar
+   * wider than the crop, which hides the empty scrollbar track Instagram always draws.
    * clientWidth/clientHeight are layout sizes, so reader zoom does not affect them.
    */
   fitEmbed(wrap) {
     const box = wrap.parentNode;
     const f = $('iframe', wrap);
-    const size = box && EMBED_LAYOUT[box.dataset.provider];
-    if (!f || !size) return;
-    const [w, h] = size;
+    const L = box && EMBED_LAYOUT[box.dataset.provider];
+    if (!f || !L) return;
     const cs = getComputedStyle(box);
     const availW = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const availH = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     if (availW <= 0 || availH <= 0) return;
+    const w = Math.round(Math.min(L.max, Math.max(L.min, availW)));
+    const frameH = Math.round(w * 1.25 + 320); // a 4:5 photo plus header, caption and footer
+    const reported = Number(wrap.dataset.w) === w ? Number(wrap.dataset.h) : 0;
+    const h = Math.min(frameH, reported || Math.round(w * 0.75 + 200));
     const s = Math.min(1, availW / w, availH / h);
+    wrap.dataset.w = String(w);
     wrap.style.cssText = `aspect-ratio:auto; width:${Math.floor(w * s)}px; height:${Math.floor(h * s)}px; max-height:none; overflow:hidden;`;
-    f.style.cssText = `position:absolute; left:0; top:0; width:${w}px; height:${h}px; transform:scale(${s}); transform-origin:0 0;`;
+    f.style.cssText = `position:absolute; left:0; top:0; width:${w + scrollbarWidth()}px; height:${frameH}px; transform:scale(${s}); transform-origin:0 0;`;
   }
 
   unloadEmbed(box) {
@@ -844,6 +863,20 @@ export class Reader {
         default: return;
       }
       e.preventDefault();
+    });
+
+    // Players in EMBED_LAYOUT report their content height ({type:'MEASURE', details:{height}}).
+    this.on(window, 'message', (ev) => {
+      const f = $$('.pw-embed__frame[data-fit] iframe', this.root).find((x) => x.contentWindow === ev.source);
+      const wrap = f?.parentNode;
+      if (!wrap || ev.origin !== EMBED_LAYOUT[wrap.parentNode.dataset.provider]?.origin) return;
+      let msg;
+      try { msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
+      const h = Number(msg?.details?.height);
+      if (msg?.type !== 'MEASURE' || !Number.isFinite(h) || h < 100 || h > 4000) return;
+      if (wrap.dataset.h === String(Math.ceil(h))) return;
+      wrap.dataset.h = String(Math.ceil(h));
+      this.fitEmbed(wrap);
     });
 
     // Resize before page-flip's own handler (registered later) so it measures the new width.
