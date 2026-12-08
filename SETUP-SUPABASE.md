@@ -106,6 +106,14 @@ To let readers comment on publications, paste the contents of `supabase/migratio
 
 Until you run it, the comments section is simply not shown.
 
+## Updating an existing install: run 0005_comment_pins.sql
+
+To let readers pin a comment to a spot on a page, paste the contents of `supabase/migrations/0005_comment_pins.sql` into the SQL Editor and run it once (after 0004). It is safe to run again and changes nothing outside the `pagewright` schema:
+
+- `pagewright.comments`: adds `x` and `y` (the spot on the page image, from 0 to 1), a check that both are empty or both are set together with a page number, and lets signed-in users write them when they post. Who can read, post and delete comments is unchanged.
+
+Until you run it, comments keep working without pins: the reader hides its pin buttons and a note appears in the browser console.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.

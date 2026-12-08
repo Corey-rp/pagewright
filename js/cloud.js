@@ -318,11 +318,19 @@ export async function updatePub(id, fields) {
 // ------------------------------------------------------------------ comments (0004_comments.sql)
 // "relation does not exist" / "not in the schema cache": the comments migration has not run.
 const missingTable = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|schema cache/i.test(e.message || ''));
-const COMMENT_COLUMNS = 'id, body, page, created_at, author, profiles(handle, display_name)';
+const COMMENT_BASE = 'id, body, page, created_at, author, profiles(handle, display_name)';
+const PIN_COLS = /comments\.[xy]\b|column "?[xy]"?|'[xy]' column/i;
+const PIN_SETUP = 'Pinned comments are not set up yet (run 0005_comment_pins.sql).';
+let pinsReady = true; // false once we learn 0005_comment_pins.sql has not run
+const commentColumns = () => (pinsReady ? `${COMMENT_BASE}, x, y` : COMMENT_BASE);
 const normComment = (c) => ({
   id: c.id, body: c.body, page: c.page, date: c.created_at, author: c.author,
   name: c.profiles?.display_name || c.profiles?.handle || 'Reader', handle: c.profiles?.handle || '',
+  x: c.x ?? null, y: c.y ?? null,
 });
+
+/** Whether comments can be pinned to a spot on a page (0005_comment_pins.sql has run). */
+export const canPin = () => pinsReady;
 
 /**
  * Comments of a publication, oldest first, plus whether new ones are allowed.
@@ -330,26 +338,40 @@ const normComment = (c) => ({
  */
 export async function getComments(pubId) {
   await init();
-  const [{ data: rows, error }, { data: pub, error: pubErr }] = await Promise.all([
-    client.from('comments').select(COMMENT_COLUMNS).eq('publication_id', pubId).order('created_at').limit(500),
+  const list = () => client.from('comments').select(commentColumns()).eq('publication_id', pubId).order('created_at').limit(500);
+  let [{ data: rows, error }, { data: pub, error: pubErr }] = await Promise.all([
+    list(),
     client.from('publications').select('allow_comments').eq('id', pubId).maybeSingle(),
   ]);
+  if (pinsReady && missingColumn(error, PIN_COLS)) {
+    pinsReady = false;
+    console.warn('Pinned comments are off until supabase/migrations/0005_comment_pins.sql is run.');
+    ({ data: rows, error } = await list());
+  }
   if (missingTable(error) || missingColumn(pubErr, /allow_comments/)) return null;
   if (error) throw error;
   if (pubErr) throw pubErr;
   return { allowed: pub?.allow_comments !== false, items: rows.map(normComment) };
 }
 
-export async function addComment(pubId, body, page = null) {
+/** pin: { x, y } from 0 to 1 on the page image, or null. A pin needs a page. */
+export async function addComment(pubId, body, page = null, pin = null) {
   await init();
   if (!session) throw new Error('Sign in to comment.');
   const text = String(body || '').trim();
   if (!text) throw new Error('Write something first.');
   if (text.length > 1000) throw new Error('Comments can be up to 1000 characters.');
   const row = { publication_id: pubId, body: text, page: Number.isInteger(page) && page > 0 ? page : null };
-  const { data, error } = await client.from('comments').insert(row).select(COMMENT_COLUMNS).single();
+  const ok01 = (v) => Number.isFinite(v) && v >= 0 && v <= 1;
+  if (pin && row.page && ok01(pin.x) && ok01(pin.y)) {
+    if (!pinsReady) throw new Error(PIN_SETUP);
+    row.x = Math.round(pin.x * 10000) / 10000;
+    row.y = Math.round(pin.y * 10000) / 10000;
+  }
+  const { data, error } = await client.from('comments').insert(row).select(commentColumns()).single();
   if (error) {
     if (/row-level security/i.test(error.message || '')) throw new Error('Comments are turned off for this publication.');
+    if (missingColumn(error, PIN_COLS)) { pinsReady = false; throw new Error(PIN_SETUP); }
     throw error;
   }
   return normComment(data);

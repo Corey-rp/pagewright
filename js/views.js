@@ -1,5 +1,5 @@
 // Page views. Each view renders into `main` and may return a cleanup function.
-import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, $, $$ } from './ui.js';
+import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
   canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages,
@@ -633,16 +633,6 @@ export async function doc(main, id) {
 
 // ------------------------------------------------------------------ comments
 const COMMENT_MAX = 1000;
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-function timeAgo(iso) {
-  let v = (new Date(iso).getTime() - Date.now()) / 1000;
-  const steps = [[60, 'second'], [60, 'minute'], [24, 'hour'], [7, 'day'], [4.35, 'week'], [12, 'month'], [Infinity, 'year']];
-  for (const [n, unit] of steps) {
-    if (Math.abs(v) < n) return unit === 'second' ? 'just now' : rtf.format(Math.round(v), unit);
-    v /= n;
-  }
-  return formatDate(iso);
-}
 
 /**
  * The comment thread under a cloud publication: list, form for signed-in readers, delete for
@@ -661,11 +651,14 @@ async function mountComments(slot, p, user, isOwner) {
   if (!data) { slot.hidden = true; return; }
   let { allowed, items } = data;
   const pageMax = p.kind === 'video' ? 0 : Number(p.pages) || 0;
+  const canPinHere = p.kind !== 'video' && (await cloud()).canPin?.();
 
   const itemHtml = (c) => {
     const mine = user && c.author === user.id;
     const who = c.handle ? `<a href="#/u/${esc(c.handle)}">${esc(c.name)}</a>` : esc(c.name);
-    const onPage = c.page && pageMax ? ` <a class="comment__page" href="#/read/${esc(p.id)}/${c.page}">on page ${c.page}</a>` : '';
+    const pinned = c.x !== null && c.y !== null;
+    const onPage = c.page && pageMax
+      ? ` <a class="comment__page" href="#/read/${esc(p.id)}/${c.page}${pinned ? `/c/${esc(c.id)}` : ''}">${pinned ? `${icon('pin', 'icon--xs')} pinned on page ${c.page}` : `on page ${c.page}`}</a>` : '';
     return `<li class="comment" data-id="${esc(c.id)}">
       <span class="avatar avatar--sm" aria-hidden="true">${esc(c.name.trim().charAt(0).toUpperCase() || '?')}</span>
       <div class="comment__main">
@@ -689,6 +682,7 @@ async function mountComments(slot, p, user, isOwner) {
         <button class="btn btn--primary" type="submit" disabled>Post</button>
       </div>
       <p class="link-error" role="alert" hidden></p>
+      ${canPinHere ? `<p class="comments__tip">${icon('pin', 'icon--xs')} Want to point at something? <a href="#/read/${esc(p.id)}">Open the reader</a> and use <strong>Pin a comment</strong> to leave it on a spot on the page.</p>` : ''}
     </form>`;
   };
 
@@ -774,7 +768,7 @@ async function mountComments(slot, p, user, isOwner) {
 }
 
 // ------------------------------------------------------------------ reader / embed
-export async function read(main, id, page, embed = false) {
+export async function read(main, id, page, embed = false, pin = null) {
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) {
     if (embed) { main.innerHTML = '<p class="notice wrap">This publication is not available.</p>'; return null; }
@@ -783,7 +777,7 @@ export async function read(main, id, page, embed = false) {
   setTitle(p.title);
   const viewer = p.kind === 'video'
     ? new VideoPlayer(main, p, { embed })
-    : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1) });
+    : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1), pin });
   viewer.init();
   return () => viewer.destroy();
 }

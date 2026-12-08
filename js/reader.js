@@ -18,6 +18,7 @@ import { openShareDialog } from './share.js';
 import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from './data.js';
 import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
+import { Pins } from './pins.js';
 import { PROVIDERS, embedFrom, providerName, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -34,7 +35,8 @@ const fsElement = () => document.fullscreenElement || document.webkitFullscreenE
 const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 
 export class Reader {
-  constructor(host, pub, { embed = false, startPage = 0 } = {}) {
+  constructor(host, pub, { embed = false, startPage = 0, pin = null } = {}) {
+    this.focusPin = pin;
     this.host = host;
     this.pub = pub;
     this.embed = embed;
@@ -102,6 +104,11 @@ export class Reader {
       this.buildPages();
       this.setMode(this.mode, true);
       this.status(null);
+      if (this.pub.source === 'cloud' && !this.embed && this.media) {
+        this.pins = new Pins(this, this.focusPin);
+        this.pins.onZoom();
+        this.pins.load();
+      }
       addView(this.pub).catch(() => {});
       if (this.pdf) getOutline(this.pdf).then((items) => !this.destroyed && this.setupToc(items));
       this.root.focus({ preventScroll: true });
@@ -122,6 +129,7 @@ export class Reader {
     this.vObserver?.disconnect();
     this.vEls?.forEach((_, i) => this.unloadV(i));
     this.releaseDeep();
+    this.pins?.destroy();
     try { this.flip?.destroy(); } catch { /* already detached */ }
     if (this.ownThumbUrls) this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
     this.pageEls?.forEach((_, i) => this.releaseVideo(i));
@@ -154,6 +162,7 @@ export class Reader {
         <div class="reader-tools">
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
           ${btn('thumbs', 'Page overview', 'grid', 'aria-expanded="false"')}
+          ${p.source === 'cloud' && !this.embed ? `${btn('pins', 'Show pinned comments', 'chat', 'hidden aria-pressed="true"', 'pin-toggle')}${btn('pin-add', 'Pin a comment to a page', 'pin', 'hidden aria-pressed="false"')}` : ''}
           ${canShare ? btn('share', 'Share', 'share') : ''}
           ${btn('mode', 'Vertical scrolling', 'rows', `aria-pressed="${vertical}"`)}
           ${allowDownload ? btn('download', 'Download', 'download') : ''}
@@ -494,6 +503,7 @@ export class Reader {
     });
     if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${a + 1}`);
     if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
+    this.pins?.onPage();
     this.schedule();
   }
 
@@ -618,6 +628,7 @@ export class Reader {
       this.els.shield.hidden = this.zoom === 1;
       this.applyTransform();
     }
+    this.pins?.onZoom();
     this.schedule();
   }
 
@@ -638,6 +649,7 @@ export class Reader {
 
   applyTransform() {
     this.els.zoomLayer.style.transform = `translate(${this.shift * this.zoom + this.panX}px, ${this.panY}px) scale(${this.zoom})`;
+    this.pins?.reposition();
   }
 
   // ---------------------------------------------------------------- panels
@@ -752,6 +764,8 @@ export class Reader {
         case 'thumbs': this.togglePanel('thumbs'); break;
         case 'toc': this.togglePanel('toc'); break;
         case 'close-panel': this.closePanels(); break;
+        case 'pins': this.pins?.setVisible(!this.pins.visible); break;
+        case 'pin-add': if (this.pins?.placing) this.pins.stopPlacing(); else this.pins?.startPlacing(); break;
         case 'share': openShareDialog(this.pub, this.root); break;
         case 'download': openDownloadDialog(this.pub, this.root, this.user); break;
         case 'fullscreen': this.toggleFullscreen(); break;
@@ -785,6 +799,7 @@ export class Reader {
         case '-': case '_': this.zoomStep(-1); break;
         case '0': this.setZoom(1); break;
         case 'Escape':
+          if (this.pins?.escape()) break;
           if (this.closePanels()) break;
           if (this.zoom > 1) { this.setZoom(1); break; }
           if (fsElement()) break; // the browser exits full screen itself
@@ -910,6 +925,7 @@ export class Reader {
       this.clampPan();
       this.applyTransform();
     }
+    this.pins?.onMode();
     if (!initial) b.focus({ preventScroll: true });
   }
 

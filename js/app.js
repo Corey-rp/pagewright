@@ -15,7 +15,7 @@ const routes = [
   [/^#\/upload\/?$/, () => views.upload(main), 'upload'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
-  [/^#\/read\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2]), 'reader'],
+  [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
   [/^#\/embed\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2], true), 'embed'],
   [/^#\/signin\/new-password\/?$/, () => views.newPassword(main), 'signin'],
   [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
@@ -129,7 +129,8 @@ window.addEventListener('hashchange', () => {
   const cur = lastRoute || '';
   const next = location.hash;
   const sameReader = /^#\/read\/([\w-]+)/.exec(cur)?.[1];
-  if (sameReader && /^#\/read\//.test(next) && next.startsWith(`#/read/${sameReader}`)) return;
+  // A link to one pinned comment (/c/:id) does remount, so the pin opens.
+  if (sameReader && /^#\/read\//.test(next) && next.startsWith(`#/read/${sameReader}`) && !/\/c\/[\w-]+\/?$/.test(next)) return;
   router();
 });
 

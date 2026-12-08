@@ -729,3 +729,60 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 .comment__body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .comment__del { margin-top: 6px; font-size: .8rem; color: var(--muted); text-decoration: underline; }
 .comment__del:hover { color: var(--red); }
+
+/* ---------------------------------------------------------------- pinned comments */
+.icon--xs { width: 14px; height: 14px; vertical-align: -2px; }
+.comments__tip { margin: 2px 0 0; font-size: .85rem; color: var(--muted); }
+.comments__tip a { color: var(--ink); }
+.pin-layer { position: absolute; z-index: 2; pointer-events: none; }
+.pin {
+  --size: 30px;
+  position: absolute; width: var(--size); height: var(--size); margin: 0; padding: 0;
+  display: grid; place-items: center; pointer-events: auto; cursor: pointer;
+  border: 2px solid #fff; border-radius: 50% 50% 50% 4px; background: var(--red); color: #fff;
+  font: 600 .8rem/1 var(--sans);
+  box-shadow: 0 2px 6px rgba(20, 18, 16, .35), 0 0 0 1px rgba(20, 18, 16, .12);
+  transform: translate(0, -100%) scale(var(--pin-s, 1)); transform-origin: 0 100%;
+  transition: transform .15s ease, background-color .15s ease;
+}
+.pin:hover, .pin.is-active { background: var(--ink); transform: translate(0, -100%) scale(calc(var(--pin-s, 1) * 1.12)); z-index: 1; }
+.pin:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px var(--ink); }
+.pin--draft { background: var(--ink); pointer-events: none; animation: pin-drop .22s ease-out; }
+.pin--draft .icon { width: 16px; height: 16px; stroke: #fff; }
+@keyframes pin-drop { from { opacity: 0; translate: 0 -8px; } }
+.pins-off .pin-layer { display: none; }
+.is-placing .book-viewport, .is-placing .vscroll, .is-placing .pan-shield { cursor: crosshair; }
+.is-placing .pw-page, .is-placing .vpage:not(.vpage--video):not(.vpage--embed) { outline: 2px dashed rgba(200, 50, 30, .55); outline-offset: -2px; }
+.pin-hint {
+  position: absolute; top: 12px; left: 12px; right: 12px; z-index: 6; width: fit-content; margin: 0 auto;
+  display: flex; gap: 14px; align-items: center; padding: 9px 16px;
+  background: var(--ink); color: var(--paper); font-size: .9rem; border-radius: 999px;
+  box-shadow: 0 8px 24px -8px rgba(20, 18, 16, .5);
+}
+.pin-hint .text-link { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.reader-tools .pin-toggle { position: relative; }
+.pin-count {
+  position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--red); color: #fff; font: 600 .66rem/16px var(--sans); text-align: center;
+}
+.pin-toggle[aria-pressed="false"] .pin-count { background: var(--muted); }
+[data-act="pin-add"][aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.pin-pop {
+  position: fixed; z-index: 12; width: min(320px, calc(100vw - 16px)); padding: 14px 16px;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px;
+  box-shadow: 0 18px 40px -14px rgba(20, 18, 16, .45);
+}
+.pin-pop[hidden] { display: none; }
+.pin-pop__head { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.pin-pop__head p { margin: 0; font-size: .88rem; line-height: 1.35; }
+.pin-pop__head a { color: inherit; }
+.pin-pop__head time { display: block; color: var(--muted); font-size: .78rem; }
+.pin-pop__x { margin: -6px -8px 0 0; }
+.pin-pop__title { margin: 0 0 8px; font: 600 1rem/1.3 var(--serif); }
+.pin-pop__body { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .95rem; line-height: 1.5; max-height: 40vh; overflow: auto; }
+.pin-form .pin-pop__body { margin: 0; }
+.pin-pop textarea { width: 100%; min-height: 84px; resize: vertical; padding: 10px; font: inherit; font-size: .95rem; border: 1px solid var(--ink-2); border-radius: var(--radius); background: #fff; color: var(--ink); }
+.pin-pop__actions { display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin: 10px 0 0; }
+.pin-pop__actions .meta { margin-right: auto; }
+.pin-pop .link-error { margin: 6px 0 0; }
+@media (prefers-reduced-motion: reduce) { .pin, .pin--draft { transition: none; animation: none; } }
