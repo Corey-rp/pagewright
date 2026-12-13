@@ -151,7 +151,7 @@ const PLANS = [
     ],
   },
   {
-    id: 'pro', name: 'Pro', price: '$8', per: 'a month', note: 'or $80 a year',
+    id: 'pro', name: 'Pro', price: '$20', per: 'a month', note: 'or $216 a year, save 10%',
     pitch: 'For creators who publish often and want the book to look like theirs.',
     lead: 'Everything in Free, plus:',
     features: [
@@ -162,8 +162,8 @@ const PLANS = [
     ],
   },
   {
-    id: 'team', name: 'Team', price: '$24', per: 'a month', note: 'for up to 5 people',
-    pitch: 'For studios, shops and newsrooms publishing under one name.',
+    id: 'team', name: 'Team', price: '$24', per: 'a month', note: 'or $259 a year, save 10%',
+    pitch: 'For studios, shops and newsrooms of up to 5 people publishing under one name.',
     lead: 'Everything in Pro, plus:',
     features: [
       'A shared library with editor and viewer roles',
