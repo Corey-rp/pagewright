@@ -4,6 +4,7 @@
 import * as views from './views.js';
 import { cloudMode, cloud } from './data.js';
 import { esc, toast, $ } from './ui.js';
+import { trackView } from './analytics.js';
 
 const main = document.getElementById('main');
 let cleanup = null;
@@ -60,6 +61,7 @@ async function router(force = false) {
     main.innerHTML = '<p class="wrap notice">Something went wrong loading this page. Try reloading.</p>';
   }
   if (mode !== 'reader' && mode !== 'embed') main.focus({ preventScroll: true });
+  trackView(route);
 }
 
 // ------------------------------------------------------------------ header account area
