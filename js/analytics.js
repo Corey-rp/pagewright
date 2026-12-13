@@ -1,7 +1,7 @@
 // Page-view counting with GoatCounter (cookieless). The site routes on the URL hash and the
 // reader rewrites the hash on every page turn, so automatic counting is off: the router reports
 // one view per screen, with page numbers and comment links stripped from the path.
-const ENDPOINT = 'https://coreyrp.goatcounter.com/count';
+const ENDPOINT = 'https://pagewright.goatcounter.com/count';
 const SCRIPT = 'https://gc.zgo.at/count.js';
 
 let pending = null;
