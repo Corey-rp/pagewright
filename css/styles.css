@@ -817,3 +817,49 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 .pw-embed[data-provider="spotify"]:is([data-kind="playlist"], [data-kind="album"], [data-kind="show"]) .pw-embed__frame { min-height: min(352px, 100%); }
 /* Instagram is laid out at a fixed size and scaled (reader.js fitEmbed): white behind it, not ink. */
 .pw-embed[data-provider="instagram"] .pw-embed__frame { background: #fff; }
+
+/* ------------------------------------------------------------------ pricing */
+.page-head .kicker { margin-bottom: 10px; }
+.page-head h1 em { font-style: italic; font-weight: 400; color: var(--red); }
+.plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 40px; border-bottom: 1px solid var(--ink); }
+.plan { display: flex; flex-direction: column; padding: 28px clamp(20px, 2.6vw, 36px) 36px; border-top: 3px solid transparent; }
+.plan + .plan { border-left: 1px solid var(--rule); }
+.plan--pro { background: var(--paper-2); border-top: 4px solid var(--red); }
+.plan__name { font: 600 .8rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
+.plan__price { margin: 22px 0 0; display: flex; align-items: baseline; gap: 8px; }
+.plan__amount { font: 500 clamp(2.8rem, 5vw, 4rem)/1 var(--serif); letter-spacing: -0.03em; }
+.plan__per { color: var(--muted); }
+.plan__note { margin: 6px 0 0; font-size: .85rem; color: var(--muted); }
+.plan__pitch { margin: 18px 0 0; color: var(--ink-2); max-width: 34ch; min-height: 3.2em; }
+.plan__cta { margin-top: 22px; }
+.plan__cta .btn { width: 100%; }
+.plan__lead { margin: 28px 0 0; font-weight: 600; font-size: .9rem; }
+.plan__list { list-style: none; margin: 12px 0 0; padding: 0; font-size: .95rem; }
+.plan:first-child .plan__list { margin-top: 28px; }
+.plan__list li { padding: 10px 0 10px 22px; border-top: 1px solid var(--rule); position: relative; }
+.plan__list li::before { content: ""; position: absolute; left: 2px; top: 1.05em; width: 9px; height: 5px; border-left: 1.5px solid var(--red); border-bottom: 1.5px solid var(--red); transform: rotate(-45deg); }
+.pricing-faq { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 5vw, 72px); align-items: start; }
+.pricing-faq__img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.pricing-faq__title { font-size: clamp(2rem, 4vw, 3.2rem); font-weight: 500; letter-spacing: -0.02em; }
+.faq { margin: 20px 0 0; }
+.faq > div { padding: 20px 0; border-top: 1px solid var(--rule); }
+.faq > div:last-child { border-bottom: 1px solid var(--rule); }
+.faq dt { font: 600 1.15rem/1.3 var(--serif); }
+.faq dd { margin: 8px 0 0; color: var(--ink-2); max-width: 60ch; }
+@media (max-width: 960px) {
+  .plans { grid-template-columns: 1fr; }
+  .plan + .plan { border-left: 0; border-top: 1px solid var(--rule); }
+  .plan.plan--pro { border-top: 4px solid var(--red); }
+  .plan__pitch { min-height: 0; }
+  .pricing-faq { grid-template-columns: 1fr; }
+  .pricing-faq__img { aspect-ratio: 16 / 9; }
+}
+@media (max-width: 480px) {
+  .wordmark:not(.wordmark--footer) { font-size: 1.25rem; }
+  .site-nav { gap: 10px; }
+  .site-nav a:not(.btn) { font-size: .875rem; white-space: nowrap; }
+  .site-nav .btn--small { min-height: 34px; padding: 0 10px; }
+  .account a { white-space: nowrap; }
+}
+/* Four header links do not fit beside the wordmark on small phones; Pricing stays in the footer. */
+@media (max-width: 420px) { .site-nav [data-nav="pricing"] { display: none; } .site-nav { gap: 14px; } }

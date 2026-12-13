@@ -135,6 +135,85 @@ export async function home(main) {
     </a>`).join('');
 }
 
+// ------------------------------------------------------------------ pricing
+// Paid plans are a draft: nothing can take payments yet, so their buttons are disabled.
+const PLANS = [
+  {
+    id: 'free', name: 'Free', price: '$0', per: 'for good',
+    pitch: 'Everything Pagewright does today, for personal projects and trying it out.',
+    features: [
+      'Publish as many books as you like',
+      'PDFs, photos, video and link pages',
+      'Files up to 50 MB each',
+      'Share links and embed codes',
+      'Downloads as a PDF or the original file',
+      'Comments and pinned notes',
+    ],
+  },
+  {
+    id: 'pro', name: 'Pro', price: '$8', per: 'a month', note: 'or $80 a year',
+    pitch: 'For creators who publish often and want the book to look like theirs.',
+    lead: 'Everything in Free, plus:',
+    features: [
+      'Files up to 500 MB each',
+      'Private and unlisted publications',
+      'Your own back cover, no Pagewright mark',
+      'Detailed reader stats: pages read, where readers stop',
+    ],
+  },
+  {
+    id: 'team', name: 'Team', price: '$24', per: 'a month', note: 'for up to 5 people',
+    pitch: 'For studios, shops and newsrooms publishing under one name.',
+    lead: 'Everything in Pro, plus:',
+    features: [
+      'A shared library with editor and viewer roles',
+      'Your logo and colours in the reader',
+      'Publish under a team profile',
+      'Priority email support',
+    ],
+  },
+];
+
+const PRICING_FAQ = [
+  ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
+  ['When can I get Pro or Team?', 'They are not available yet. Prices and features here may change before launch.'],
+  ['What happens to my publications if I change plans?', 'They stay published. If you move back to Free, private books and large files you already have stay as they are, but new ones must fit the Free plan.'],
+];
+
+export async function pricing(main) {
+  setTitle('Pricing');
+  const user = cloudMode ? await getUser() : null;
+  const freeCta = user
+    ? '<a class="btn btn--primary" href="#/upload">Publish</a>'
+    : `<a class="btn btn--primary" href="${cloudMode ? '#/signin/create' : '#/upload'}">${cloudMode ? 'Create account' : 'Publish'}</a>`;
+  const plan = (p) => `
+    <section class="plan plan--${p.id}" aria-labelledby="plan-${p.id}">
+      <h2 class="plan__name" id="plan-${p.id}">${p.name}</h2>
+      <p class="plan__price"><span class="plan__amount">${p.price}</span> <span class="plan__per">${p.per}</span></p>
+      <p class="plan__note">${p.note || '&nbsp;'}</p>
+      <p class="plan__pitch">${p.pitch}</p>
+      <div class="plan__cta">${p.id === 'free' ? freeCta : '<button class="btn" type="button" disabled>Coming soon</button>'}</div>
+      ${p.lead ? `<p class="plan__lead">${p.lead}</p>` : ''}
+      <ul class="plan__list">${p.features.map((f) => `<li>${f}</li>`).join('')}</ul>
+    </section>`;
+  main.innerHTML = `
+  <div class="wrap">
+    <header class="page-head">
+      <p class="kicker">Pricing</p>
+      <h1>Reading is free. <em>Publishing</em> is too.</h1>
+      <p>Start on Free with everything Pagewright does today. Pro and Team add room and polish for people who publish a lot.</p>
+    </header>
+    <div class="plans">${PLANS.map(plan).join('')}</div>
+    <section class="section pricing-faq" aria-labelledby="faq-title">
+      <img class="pricing-faq__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" loading="lazy">
+      <div>
+        <h2 class="pricing-faq__title" id="faq-title">Questions</h2>
+        <dl class="faq">${PRICING_FAQ.map(([q, a]) => `<div><dt>${q}</dt><dd>${a}</dd></div>`).join('')}</dl>
+      </div>
+    </section>
+  </div>`;
+}
+
 // ------------------------------------------------------------------ explore
 const exploreState = { q: '', cat: 'All' };
 

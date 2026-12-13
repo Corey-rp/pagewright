@@ -13,6 +13,7 @@ const routes = [
   [/^#?\/?$/, () => views.home(main), ''],
   [/^#\/explore\/?$/, () => views.explore(main), 'explore'],
   [/^#\/upload\/?$/, () => views.upload(main), 'upload'],
+  [/^#\/pricing\/?$/, () => views.pricing(main), 'pricing'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
