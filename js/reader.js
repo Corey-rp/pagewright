@@ -480,7 +480,13 @@ export class Reader {
       startPage: Math.min(Math.max(0, this.current), this.n - 1),
       startZIndex: 1,
     });
-    this.flip.loadFromHTML(this.pageEls);
+    // An odd page count leaves the book open on its last spread. A blank back page, which
+    // exists only in the page-flip book (never in vertical mode, the counter or the slider),
+    // lets it close like a printed book.
+    const els = [...this.pageEls];
+    this.hasBack = this.n > 2 && this.n % 2 === 1;
+    if (this.hasBack) els.push(this.backPage());
+    this.flip.loadFromHTML(els);
     this.applyBookWidth();
     // page-flip keeps listening to window resizes while vertical mode hides it: ignore those.
     this.flip.on('flip', (e) => { if (this.mode === 'horizontal') this.onPage(e.data); });
@@ -530,15 +536,30 @@ export class Reader {
     return [left, left + 1 < this.n ? left + 1 : null];
   }
 
+  backPage() {
+    const page = document.createElement('div');
+    page.className = 'pw-page pw-page--back';
+    page.setAttribute('aria-label', 'Back cover');
+    page.innerHTML = '<div class="pw-sheet"><span class="pw-back__mark" aria-hidden="true">Pagewright</span></div>';
+    return page;
+  }
+
   onPage(idx) {
+    // The blank back page only makes sense as a closed back cover in a two-page spread.
+    if (idx >= this.n && this.mode === 'horizontal' && !this.landscape) {
+      this.flip.turnToPage(this.n - 1);
+      idx = this.n - 1;
+    }
     this.current = idx;
+    const back = idx >= this.n;
     const [a, b] = this.spread(idx);
-    const label = b !== null ? `${a + 1}–${b + 1} / ${this.n}` : `${a + 1} / ${this.n}`;
-    this.els.counter.textContent = label;
-    this.els.slider.value = String(a + 1);
+    const label = back ? `${this.n} / ${this.n}` : b !== null ? `${a + 1}–${b + 1} / ${this.n}` : `${a + 1} / ${this.n}`;
+    this.els.counter.textContent = back ? 'Back cover' : label;
+    this.els.slider.value = String(Math.min(a + 1, this.n));
     this.els.slider.setAttribute('aria-valuetext', `Page ${label.replace(' / ', ' of ')}`);
     const atStart = a <= 0;
-    const atEnd = (b ?? a) >= this.n - 1;
+    const backNext = this.hasBack && this.mode === 'horizontal' && this.landscape;
+    const atEnd = back || ((b ?? a) >= this.n - 1 && !backNext);
     $$('[data-act="prev"], [data-act="first"]', this.root).forEach((el) => { el.disabled = atStart; });
     $$('[data-act="next"], [data-act="last"]', this.root).forEach((el) => { el.disabled = atEnd; });
     // Centre a lone cover (right half) or lone back page (left half) in landscape.
@@ -548,7 +569,7 @@ export class Reader {
       const i = Number(t.dataset.page);
       t.setAttribute('aria-current', String(i === a || i === b));
     });
-    if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${a + 1}`);
+    if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${Math.min(a + 1, this.n)}`);
     if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
     this.pins?.onPage();
     this.schedule();
@@ -774,7 +795,9 @@ export class Reader {
   }
 
   goTo(i, animate = false) {
-    const idx = Math.min(this.n - 1, Math.max(0, i));
+    // Only "last page" asks for this.n: the closed back cover, where the book has one.
+    const max = this.hasBack && this.mode === 'horizontal' && this.landscape ? this.n : this.n - 1;
+    const idx = Math.min(max, Math.max(0, i));
     if (this.mode === 'vertical') { this.scrollToPage(idx, animate); return; }
     if (!this.flip) return;
     if (animate) this.flip.flip(idx);
@@ -808,7 +831,7 @@ export class Reader {
         case 'next': this.next(); break;
         case 'mode': this.setMode(this.mode === 'vertical' ? 'horizontal' : 'vertical'); break;
         case 'first': this.goTo(0); break;
-        case 'last': this.goTo(this.n - 1); break;
+        case 'last': this.goTo(this.n); break;
         case 'zoom-in': this.zoomStep(1); break;
         case 'zoom-out': this.zoomStep(-1); break;
         case 'thumbs': this.togglePanel('thumbs'); break;
@@ -848,7 +871,7 @@ export class Reader {
         case 'ArrowUp': if (this.mode !== 'vertical') return; this.prev(); break;
         case 'ArrowDown': if (this.mode !== 'vertical') return; this.next(); break;
         case 'Home': this.goTo(0); break;
-        case 'End': this.goTo(this.n - 1); break;
+        case 'End': this.goTo(this.n); break;
         case '+': case '=': this.zoomStep(1); break;
         case '-': case '_': this.zoomStep(-1); break;
         case '0': this.setZoom(1); break;
@@ -983,7 +1006,7 @@ export class Reader {
 
   // ---------------------------------------------------------------- reading mode
   setMode(mode, initial = false) {
-    const cur = initial ? Math.min(Math.max(0, this.startPage), this.n - 1) : this.current;
+    const cur = Math.min(initial ? Math.max(0, this.startPage) : this.current, this.n - 1);
     this.mode = mode;
     if (!initial) { try { localStorage.setItem(MODE_KEY, mode); } catch { /* storage blocked */ } }
     const vertical = mode === 'vertical';

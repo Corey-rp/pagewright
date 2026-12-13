@@ -328,6 +328,8 @@ dialog.sheet .share { margin-top: 0; border-top: 0; padding-top: 0; }
 .pw-page.--left::after { background: linear-gradient(270deg, rgba(20, 18, 16, .14), rgba(20, 18, 16, 0) 7%); }
 .pw-page.--right::after { background: linear-gradient(90deg, rgba(20, 18, 16, .14), rgba(20, 18, 16, 0) 7%); }
 .pw-page { box-shadow: 0 14px 28px -14px rgba(20, 18, 16, .45); }
+.pw-page--back .pw-sheet { background: var(--paper-2); }
+.pw-back__mark { font: italic 500 .85rem/1 var(--serif); letter-spacing: .04em; color: #B3AA99; }
 
 .reader-panel { position: absolute; top: 58px; right: 0; bottom: 60px; width: min(420px, 100%); background: var(--paper); border-left: 1px solid var(--rule); z-index: 8; display: flex; flex-direction: column; box-shadow: -24px 0 40px -24px rgba(20, 18, 16, .35); }
 .reader-panel[hidden] { display: none; }
