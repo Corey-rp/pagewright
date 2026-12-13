@@ -162,7 +162,7 @@ const PLANS = [
     ],
   },
   {
-    id: 'team', name: 'Team', price: '$24', per: 'a month', note: 'or $259 a year, save 10%',
+    id: 'team', name: 'Team', price: '$65', per: 'a month', note: 'or $702 a year, save 10%',
     pitch: 'For studios, shops and newsrooms of up to 5 people publishing under one name.',
     lead: 'Everything in Pro, plus:',
     features: [
