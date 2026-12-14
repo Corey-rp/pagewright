@@ -6,7 +6,9 @@
   <title>Pagewright: PDFs that turn their own pages</title>
   <meta name="description" content="Pagewright turns PDFs, photos and video into page-turning flipbooks you can share, embed and read like print.">
   <meta name="theme-color" content="#F5F1E8">
-  <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="images/logo/pagewright-mark-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="images/logo/pagewright-mark-64.png" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="images/logo/pagewright-mark-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600&display=swap">
@@ -18,26 +20,21 @@
 
   <header class="site-header" id="site-header">
     <div class="site-header__inner">
-      <a class="wordmark" href="#/" aria-label="Pagewright home">Pagewright</a>
+      <a class="wordmark" href="#/" aria-label="Pagewright home"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</a>
       <nav class="site-nav" aria-label="Main">
         <a href="#/explore" data-nav="explore">Explore</a>
         <div class="nav-drop nav-wide">
-          <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-product" data-nav="features" data-nav-group="features use-cases resources">Product<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="nav-drop__panel" id="drop-product">
-            <a href="#/features"><b>Features</b><span>Everything Pagewright can do</span></a>
-            <a href="#/use-cases"><b>Use cases</b><span>Magazines, catalogues, menus and more</span></a>
-            <a href="#/resources"><b>Guides</b><span>Step-by-step how-tos</span></a>
-          </div>
+          <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-product" data-nav="features" data-nav-group="features resources">Product<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="nav-drop__panel" id="drop-product" data-menu="product"></div>
+        </div>
+        <div class="nav-drop nav-wide">
+          <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-cases" data-nav="use-cases">Use cases<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="nav-drop__panel" id="drop-cases" data-menu="cases"></div>
         </div>
         <a href="#/pricing" data-nav="pricing">Pricing</a>
         <div class="nav-drop nav-wide">
           <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-help" data-nav="help">Help<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="nav-drop__panel" id="drop-help">
-            <a href="#/help"><b>Help center</b><span>Search every answer</span></a>
-            <a href="#/help/topic/start"><b>Getting started</b><span>Your first account and book</span></a>
-            <a href="#/help/topic/sharing"><b>Sharing and embedding</b><span>Links, embeds and QR codes</span></a>
-            <a href="#/help/topic/trouble"><b>Troubleshooting</b><span>When something will not load</span></a>
-          </div>
+          <div class="nav-drop__panel" id="drop-help" data-menu="help"></div>
         </div>
         <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish</a>
         <div class="account" id="account"></div>
@@ -52,7 +49,7 @@
   <footer class="site-footer" id="site-footer">
     <div class="site-footer__inner">
       <div class="site-footer__brand">
-        <p class="wordmark wordmark--footer">Pagewright</p>
+        <p class="wordmark wordmark--footer"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</p>
         <p id="footer-note">An open, static flipbook publisher. Files you add are prepared and stored in your own browser; nothing is sent to a server.</p>
       </div>
       <nav class="site-footer__nav" aria-label="Footer">

@@ -5,7 +5,7 @@ import * as views from './views.js';
 import * as dash from './dashboard.js';
 import * as content from './content.js';
 import { cloudMode, cloud } from './data.js';
-import { esc, toast, $ } from './ui.js';
+import { esc, toast, icon, $ } from './ui.js';
 import { trackView } from './analytics.js';
 
 const main = document.getElementById('main');
@@ -134,7 +134,63 @@ if (account) {
   });
 }
 
-// Header dropdowns (Product, Help): open on click or hover, close on Escape, outside click or navigation.
+// Header menus. Each item: [icon, title, line, link].
+const MENUS = {
+  product: {
+    cols: [{ title: 'Features', wide: true, items: [
+      ['book', 'Flipbooks', 'Turn a PDF or photos into pages that turn', '#/features'],
+      ['expand', 'Full screen reading', 'A clean reader with zoom and scroll mode', '#/features'],
+      ['code', 'Embed', 'Put the reader on your own website', '#/help/embed'],
+      ['chart', 'Statistics', 'Readers, pages read and where they stop', '#/help/plans-stats'],
+      ['link', 'Clickable links', 'Send readers to your shop or another page', '#/help/links'],
+      ['play', 'Video and media', 'YouTube, Vimeo, Spotify and your own video', '#/help/file-types'],
+      ['image', 'Promo kit', 'Share images made from your cover', '#/help/promo-kit'],
+      ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
+      ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
+      ['lock', 'Privacy', 'Public, unlisted or private', '#/help/visibility'],
+    ] }, { title: 'Works with', items: [
+      ['code', 'WordPress', 'Embed in a post or page', '#/help/embed-wordpress'],
+      ['code', 'Squarespace', 'Embed with a Code block', '#/help/embed-squarespace'],
+      ['code', 'Wix', 'Embed with Embed HTML', '#/help/embed-wix'],
+      ['code', 'Shopify', 'Embed on a page or product', '#/help/embed-shopify'],
+    ] }],
+    more: ['See every feature', '#/features'],
+  },
+  cases: {
+    cols: [{ title: 'Use cases', wide: true, items: [
+      ['book', 'Magazines and zines', 'A home on the web for every issue', '#/use-cases/magazines'],
+      ['tag', 'Catalogues and lookbooks', 'Browse the season, buy in one click', '#/use-cases/catalogues'],
+      ['fork', 'Menus and recipe books', 'Flip through on any phone', '#/use-cases/food'],
+      ['image', 'Portfolios', 'Show work as a sequence', '#/use-cases/portfolios'],
+      ['home', 'Property brochures', 'Open from any listing', '#/use-cases/property'],
+      ['cap', 'Schools and newsletters', 'Prospectuses and yearbooks', '#/use-cases/schools'],
+    ] }],
+    more: ['Read the guides', '#/resources'],
+  },
+  help: {
+    cols: [{ title: 'Help', items: [
+      ['search', 'Help center', 'Search every answer', '#/help'],
+      ['flag', 'Getting started', 'Your first account and book', '#/help/topic/start'],
+      ['share', 'Sharing and embedding', 'Links, embeds and QR codes', '#/help/topic/sharing'],
+      ['help', 'Troubleshooting', 'When something will not load', '#/help/topic/trouble'],
+    ] }],
+    more: ['Step-by-step guides', '#/resources'],
+  },
+};
+document.querySelectorAll('[data-menu]').forEach((panel) => {
+  const m = MENUS[panel.dataset.menu];
+  if (!m) return;
+  panel.classList.add(`nav-menu--${panel.dataset.menu}`);
+  panel.innerHTML = `<div class="nav-menu">
+    ${m.cols.map((c) => `<div class="nav-menu__col${c.wide ? ' nav-menu__col--wide' : ''}">
+      <p class="nav-menu__title">${c.title}</p>
+      <div class="nav-menu__items">${c.items.map(([ic, t, line, href]) => `<a href="${href}">${icon(ic)}<span><b>${t}</b><span>${line}</span></span></a>`).join('')}</div>
+    </div>`).join('')}
+    </div>
+    <a class="nav-menu__more" href="${m.more[1]}">${m.more[0]}${icon('arrow-right')}</a>`;
+});
+
+// Header dropdowns (Product, Use cases, Help): open on click or hover, close on Escape, outside click or navigation.
 function closeDrops(except = null) {
   document.querySelectorAll('.nav-drop.is-open').forEach((d) => {
     if (d === except) return;

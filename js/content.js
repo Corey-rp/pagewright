@@ -298,6 +298,13 @@ const HELP = [
     ['upgrade', 'Upgrading', 'Starter, Pro and Team are not on sale yet. When they are, you will be able to upgrade from the Plan page in your Dashboard.'],
     ['password', 'Resetting your password', 'On the sign-in page choose Forgot password and follow the email. If the email does not arrive within a few minutes, check spam, then try a sign-in link instead.'],
   ]],
+  ['works', 'Works with', [
+    ['embed-wordpress', 'Embedding on WordPress', 'Copy the embed code from the Share section of your publication. In the WordPress editor, add a Custom HTML block where you want the book, paste the code and update the page. On WordPress.com, Custom HTML needs a plan that allows it; on your own WordPress site it always works.'],
+    ['embed-squarespace', 'Embedding on Squarespace', 'Copy the embed code from the Share section. In the Squarespace editor, add a Code block where you want the book, paste the code and save. The reader fills the width of the block.'],
+    ['embed-wix', 'Embedding on Wix', 'Copy the embed code from the Share section. In the Wix editor choose Add, then Embed code, then Embed HTML. Choose Code, paste it and update, then drag the box to the size you want.'],
+    ['embed-shopify', 'Embedding on Shopify', 'Copy the embed code from the Share section. Open the page or product in Shopify, choose Show HTML in the text editor toolbar, paste the code where you want the book and save. Pair it with clickable links so readers can jump straight to products.'],
+    ['embed-other', 'Any other website', 'If your site lets you paste HTML, the embed code works there. Look for a block or widget called HTML, Code or Embed. If it only accepts a link, share the publication link instead.'],
+  ]],
   ['trouble', 'Troubleshooting', [
     ['blank-pages', 'Pages look blank or load slowly', 'Large pages load as you reach them. On a slow connection give them a moment, or switch to scroll mode, which loads pages one after another.'],
     ['video', 'A video will not play', 'MOV files from iPhones often use HEVC, which many browsers on Windows and Android cannot play. Export as MP4 (H.264) and upload it again.'],
@@ -313,6 +320,7 @@ const TOPICS = {
   stats: ['chart', 'What the numbers mean and what each plan shows.'],
   collections: ['grid', 'Shelves on your profile and clickable pages.'],
   account: ['user', 'Your plan, upgrades and signing in.'],
+  works: ['code', 'Embed your books on WordPress, Squarespace, Wix and Shopify.'],
   trouble: ['help', 'Blank pages, videos and uploads that stop.'],
 };
 const POPULAR = ['visibility', 'embed', 'file-size', 'links'];
