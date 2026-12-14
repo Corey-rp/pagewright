@@ -865,3 +865,10 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 }
 /* Four header links do not fit beside the wordmark on small phones; Pricing stays in the footer. */
 @media (max-width: 420px) { .site-nav [data-nav="pricing"] { display: none; } .site-nav { gap: 14px; } }
+
+/* Who can see it: Public / Unlisted / Private (unlisted and private are Pro) */
+.vis-choice legend { font-weight: 600; font-size: .9rem; margin-bottom: 4px; }
+.vis-choice .radio.is-locked { cursor: not-allowed; color: var(--muted); }
+.vis-choice .radio.is-locked input { opacity: .5; }
+.tag-pro { display: inline-block; margin-left: 6px; padding: 2px 6px; font: 700 .65rem/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--red); border: 1px solid currentColor; border-radius: var(--radius); vertical-align: 2px; }
+.vis-choice__note { margin: 8px 0 0; }

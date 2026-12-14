@@ -164,7 +164,7 @@ export class Reader {
   renderShell() {
     const p = this.pub;
     const docUrl = `${siteBase()}#/doc/${p.id}`;
-    const canShare = p.allowShare !== false;
+    const canShare = p.allowShare !== false && p.visibility !== 'private';
     const allowDownload = canDownload(p, this.user);
     const vertical = this.mode === 'vertical';
     const btn = (name, label, ico, extra = '', cls = '') => `<button class="icon-btn ${cls}" type="button" data-act="${name}" aria-label="${label}" title="${label}" ${extra}>${icon(ico)}</button>`;

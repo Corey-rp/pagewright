@@ -18,6 +18,11 @@ drop policy if exists "pagewright_media_owner_select" on storage.objects;
 drop policy if exists "pagewright_media_owner_insert" on storage.objects;
 drop policy if exists "pagewright_media_owner_update" on storage.objects;
 drop policy if exists "pagewright_media_owner_delete" on storage.objects;
+-- From 0006_visibility.sql (the locked bucket for private publications).
+drop policy if exists "pagewright_private_owner_select" on storage.objects;
+drop policy if exists "pagewright_private_owner_insert" on storage.objects;
+drop policy if exists "pagewright_private_owner_update" on storage.objects;
+drop policy if exists "pagewright_private_owner_delete" on storage.objects;
 
 drop schema if exists pagewright cascade;
 
@@ -30,6 +35,23 @@ begin
       delete from storage.buckets where id = 'pagewright-media';
     exception when others then
       raise notice 'Could not delete bucket pagewright-media with SQL (%). Delete it in the Storage page instead.', sqlerrm;
+    end;
+  end if;
+end;
+$$;
+
+do $$
+begin
+  if not exists (select 1 from storage.buckets where id = 'pagewright-private') then
+    return;
+  end if;
+  if exists (select 1 from storage.objects where bucket_id = 'pagewright-private') then
+    raise notice 'Bucket pagewright-private still holds files, so it was kept. Empty it in Storage, then run: delete from storage.buckets where id = ''pagewright-private'';';
+  else
+    begin
+      delete from storage.buckets where id = 'pagewright-private';
+    exception when others then
+      raise notice 'Could not delete bucket pagewright-private with SQL (%). Delete it in the Storage page instead.', sqlerrm;
     end;
   end if;
 end;

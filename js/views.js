@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages,
+  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, hasPro,
 } from './data.js';
 import { createSorter } from './sorter.js';
 import { openDownloadDialog } from './download.js';
@@ -16,9 +16,29 @@ import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './soci
 
 const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `${p.pages} page${p.pages === 1 ? '' : 's'}` : '')].filter(Boolean).join(', ');
 
+const VIS_LABEL = { unlisted: 'Unlisted', private: 'Private' };
+const VIS_CHOICES = [
+  ['public', 'Public', 'On the shelf, in search and on your profile.'],
+  ['unlisted', 'Unlisted', 'Not listed anywhere. Anyone with the link or an embed can read it, including links already shared.'],
+  ['private', 'Private', 'Only you can see it, signed in. Share links and embeds stop working. Copies people already saved cannot be recalled.'],
+];
+
+/** Public / Unlisted / Private radios. Unlisted and private are Pro: locked on other plans. */
+function visibilityField(current, user) {
+  const pro = hasPro(user);
+  return `<fieldset class="field vis-choice"><legend>Who can see it</legend>
+    ${VIS_CHOICES.map(([v, label, help]) => {
+      const locked = v !== 'public' && !pro;
+      return `<label class="radio${locked ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${label}${locked ? ' <span class="tag-pro">Pro</span>' : ''}<small>${help}</small></span></label>`;
+    }).join('')}
+    ${pro ? '' : '<p class="meta vis-choice__note">Unlisted and private publications are part of <a class="text-link" href="#/pricing">Pro</a>.</p>'}
+  </fieldset>`;
+}
+
 function coverHtml(p, { eager = false } = {}) {
   const badge = p.source === 'local' ? '<span class="badge">On this device</span>'
-    : p.status === 'draft' ? '<span class="badge">Draft</span>' : '';
+    : p.status === 'draft' ? '<span class="badge">Draft</span>'
+    : VIS_LABEL[p.visibility] ? `<span class="badge">${VIS_LABEL[p.visibility]}</span>` : '';
   return `<div class="cover ${p.kind === 'video' ? 'cover--video' : ''}">${badge}
     ${p.coverUrl ? `<img src="${esc(p.coverUrl)}" alt="" ${eager ? '' : 'loading="lazy"'} decoding="async">` : ''}
     ${p.kind === 'video' ? `<span class="cover__play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>` : ''}</div>`;
@@ -178,6 +198,7 @@ const PLANS = [
 const PRICING_FAQ = [
   ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
   ['When can I get Pro or Team?', 'They are not available yet. Prices and features here may change before launch.'],
+  ['What is the difference between unlisted and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
   ['What happens to my publications if I change plans?', 'They stay published. If you move back to Free, private books and large files you already have stay as they are, but new ones must fit the Free plan.'],
 ];
 
@@ -467,6 +488,7 @@ export async function upload(main) {
           <label class="toggle"><span>Allow download<small>Readers can save the publication as a PDF, and the original file when it is a single PDF or a video.</small></span><input type="checkbox" name="allowDownload" checked></label>
           <label class="toggle"><span>Allow sharing<small>Show share links and embed code.</small></span><input type="checkbox" name="allowShare" checked></label>
         </fieldset>
+        ${cloudMode ? visibilityField('public', user) : ''}
         <p class="form-error" role="alert" hidden></p>
         <div class="progress" hidden>
           <span class="meta" aria-live="polite"></span>
@@ -542,6 +564,7 @@ export async function upload(main) {
         publisher: String(data.get('publisher') || '').trim(),
         allowDownload: data.get('allowDownload') === 'on',
         allowShare: data.get('allowShare') === 'on',
+        visibility: String(data.get('visibility') || 'public'),
       }, pages, cover, original, ({ index, loaded, total, overall }) => {
         const pct = Math.round(overall * 100);
         bar.style.width = `${pct}%`;
@@ -650,7 +673,7 @@ export async function doc(main, id) {
   setTitle(p.title);
   const user = p.source === 'cloud' ? await getUser() : null;
   const isOwner = p.source === 'local' || (user && user.id === p.owner);
-  const canShare = p.allowShare !== false && p.status !== 'draft';
+  const canShare = p.allowShare !== false && p.status !== 'draft' && p.visibility !== 'private';
   const isVideo = p.kind === 'video';
   const by = p.publisherHandle
     ? `<a href="#/u/${esc(p.publisherHandle)}">${esc(p.publisher)}</a>`
@@ -679,7 +702,9 @@ export async function doc(main, id) {
       </div>
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
-        : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>' : ''}
+        : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>'
+        : p.visibility === 'private' ? '<p class="doc__note">Private: only you can see this publication. Change it in My publications.</p>'
+        : p.visibility === 'unlisted' ? `<p class="doc__note">Unlisted: it is not on the shelf or ${isOwner ? 'your' : 'the publisher\'s'} profile, but anyone with the link can read it.</p>` : ''}
       ${canShare ? shareMarkup(p) : ''}
       ${p.credits?.length ? `<div class="doc__credits"><p class="footer-heading">Photography in this publication</p><ul>
         ${p.credits.map((c) => `<li><a href="${esc(c.page)}" rel="noopener">${esc(c.name)}</a> on Unsplash</li>`).join('')}</ul></div>` : ''}
@@ -1110,7 +1135,7 @@ export async function me(main) {
     <li class="mine__item" data-id="${esc(p.id)}">
       <a class="mine__cover" href="#/doc/${esc(p.id)}" tabindex="-1" aria-hidden="true">${coverHtml(p)}</a>
       <div class="mine__body">
-        <p class="kicker">${esc(p.category)}${p.status === 'draft' ? ' / Draft' : ''}</p>
+        <p class="kicker">${esc(p.category)}${p.status === 'draft' ? ' / Draft' : VIS_LABEL[p.visibility] ? ` / ${VIS_LABEL[p.visibility]}` : ''}</p>
         <h2><a href="#/doc/${esc(p.id)}">${esc(p.title)}</a></h2>
         <p class="meta">${esc(p.kind === "video" ? "Video" : `${p.pages} ${p.pages === 1 ? "page" : "pages"}`)}, ${Number(p.views).toLocaleString()} ${Number(p.views) === 1 ? "view" : "views"}, ${esc(formatDate(p.date))}</p>
         <div class="mine__actions">
@@ -1127,6 +1152,7 @@ export async function me(main) {
             <label class="toggle"><span>Allow download<small>${p.hasOriginal ? 'Readers can save it as a PDF and download the original file.' : 'Readers can save it as a PDF.'}</small></span><input type="checkbox" name="allowDownload" ${p.allowDownloadSetting ? 'checked' : ''}></label>
             <label class="toggle"><span>Allow sharing</span><input type="checkbox" name="allowShare" ${p.allowShare ? 'checked' : ''}></label>
           </fieldset>
+          ${visibilityField(p.visibility, user)}
           <p class="form-error" role="alert" hidden></p>
           <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Save</button><button class="btn btn--small" type="button" data-cancel>Cancel</button></div>
         </form>
@@ -1167,15 +1193,29 @@ export async function me(main) {
     const err = $('.form-error', form);
     const title = String(fd.get('title') || '').trim();
     if (!title) { err.textContent = 'The title cannot be empty.'; err.hidden = false; return; }
+    const btn = $('button[type="submit"]', form);
+    btn.disabled = true;
     try {
       pubs[idx] = await updatePub(pubs[idx], {
         title, description: String(fd.get('description') || '').trim(), category: String(fd.get('category')),
         allowDownload: fd.get('allowDownload') === 'on', allowShare: fd.get('allowShare') === 'on',
       });
+      const vis = fd.get('visibility');
+      // Changing to or from private moves the files too. If that stops halfway, the setting
+      // keeps its old value, so saving again finishes the move.
+      if (vis && vis !== pubs[idx].visibility) {
+        btn.textContent = vis === 'private' ? 'Locking files' : 'Saving';
+        pubs[idx] = await setVisibility(pubs[idx], vis);
+      } else if (vis) {
+        await (await cloud()).repairFiles(pubs[idx]);
+      }
       draw();
       $(`.mine__item[data-id="${CSS.escape(pubs[idx].id)}"] [data-edit]`, box)?.focus();
       toast('Saved');
-    } catch (ex) { err.textContent = `Could not save. ${ex.message}`; err.hidden = false; }
+    } catch (ex) {
+      err.textContent = `Could not save. ${ex.message}`; err.hidden = false;
+      btn.disabled = false; btn.textContent = 'Save';
+    }
   });
   return null;
 }

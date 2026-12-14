@@ -167,11 +167,11 @@ export async function updateProfile({ handle, display_name, bio, socials }) {
   if (display_name !== undefined) row.display_name = display_name;
   if (bio !== undefined) row.bio = bio;
   if (socials !== undefined) row.socials = socials;
-  const { data, error } = await client.from('profiles')
+  const { data, error } = await profileSelect((cols) => client.from('profiles')
     .update(row)
     .eq('id', session.user.id)
-    .select()
-    .single();
+    .select(cols)
+    .single());
   if (error) {
     if (error.code === '23505') throw new Error('That username is taken. Try another one.');
     if (error.code === '23514' && /socials/.test(error.message || '')) throw new Error('Too many or too long social links.');
@@ -179,14 +179,23 @@ export async function updateProfile({ handle, display_name, bio, socials }) {
     if (socials !== undefined && missingColumn(error, /socials/)) throw new Error('Social links need the 0003_socials.sql database update. See SETUP-SUPABASE.md.');
     throw error;
   }
-  profile = data;
+  profile = { ...profile, ...data }; // keeps plan, which only ensure_profile() returns
   authListeners.forEach((fn) => fn(getUser()));
-  return data;
+  return profile;
+}
+
+// Profiles are read column by column: after 0006 the plan column is private to its owner.
+// Without 0003, socials does not exist yet.
+const PROFILE_COLS = 'id, handle, display_name, bio, created_at, socials';
+async function profileSelect(build) {
+  const res = await build(PROFILE_COLS);
+  if (missingColumn(res.error, /socials/)) return build(PROFILE_COLS.replace(', socials', ''));
+  return res;
 }
 
 export async function getProfileByHandle(handle) {
   await init();
-  const { data, error } = await client.from('profiles').select('*').eq('handle', String(handle).toLowerCase()).maybeSingle();
+  const { data, error } = await profileSelect((cols) => client.from('profiles').select(cols).eq('handle', String(handle).toLowerCase()).maybeSingle());
   if (error) throw error;
   return data;
 }
@@ -194,7 +203,57 @@ export async function getProfileByHandle(handle) {
 // ------------------------------------------------------------------ publications
 export const publicUrl = (path) => (path ? `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}` : '');
 
-const PUB_COLUMNS = 'id, owner, kind, title, description, category, page_count, cover_path, original_path, allow_download, allow_share, status, views, created_at, updated_at, profiles(handle, display_name)';
+const PUB_BASE = 'id, owner, kind, title, description, category, page_count, cover_path, original_path, allow_download, allow_share, status, views, created_at, updated_at, profiles(handle, display_name)';
+// visibility comes from 0006_visibility.sql; until it has run, everything is public.
+let visReady = true;
+const pubCols = () => (visReady ? `${PUB_BASE}, visibility` : PUB_BASE);
+/** Runs build(columns); retries without `visibility` if 0006_visibility.sql has not run. */
+async function pubQuery(build) {
+  let res = await build(pubCols());
+  if (visReady && missingColumn(res.error, /visibility/)) {
+    visReady = false;
+    console.warn('Unlisted and private publications are off until supabase/migrations/0006_visibility.sql is run.');
+    res = await build(pubCols());
+  }
+  return res;
+}
+/** Whether this database supports unlisted and private publications. */
+export const canSetVisibility = () => visReady;
+
+// Private publications keep their files in this locked bucket and show them through signed
+// links that last a few hours (long enough to read a book or watch its videos).
+const PRIVATE_BUCKET = 'pagewright-private';
+const SIGN_SECONDS = 6 * 3600;
+const bucketFor = (visibility) => (visibility === 'private' ? PRIVATE_BUCKET : SUPABASE_BUCKET);
+
+/** Map of path -> signed URL in the private bucket (only the owner can sign). */
+async function signPaths(paths) {
+  const list = [...new Set(paths.filter(Boolean))];
+  if (!list.length) return new Map();
+  const { data, error } = await client.storage.from(PRIVATE_BUCKET).createSignedUrls(list, SIGN_SECONDS);
+  if (error) throw error;
+  return new Map((data || []).filter((d) => d.signedUrl && !d.error).map((d) => [d.path, d.signedUrl]));
+}
+
+/** Fills cover and download links of private publications with signed links. */
+async function withPrivateUrls(pubs) {
+  const priv = pubs.filter((p) => p.visibility === 'private');
+  if (!priv.length || !session) return pubs;
+  try {
+    const urls = await signPaths(priv.flatMap((p) => [p.coverPath, p.originalPath]));
+    priv.forEach((p) => {
+      p.coverUrl = urls.get(p.coverPath) || '';
+      const orig = urls.get(p.originalPath);
+      p.downloadUrl = orig ? `${orig}&download=${encodeURIComponent(p.fileName)}` : '';
+    });
+  } catch (err) {
+    console.warn('Could not sign private files', err);
+  }
+  return pubs;
+}
+
+/** Unlisted publications are only readable when the request names them (see 0006). */
+const forPub = (query, id) => (isCloudId(id) ? query.setHeader('x-pw-pub', id) : query);
 
 function normalize(row) {
   const prof = row.profiles || {};
@@ -219,10 +278,14 @@ function normalize(row) {
     allowDownloadSetting: row.allow_download,
     hasOriginal: !!row.original_path,
     status: row.status,
+    visibility: row.visibility || 'public',
     views: Number(row.views) || 0,
-    coverUrl: publicUrl(row.cover_path),
+    coverPath: row.cover_path || '',
+    originalPath: row.original_path || '',
+    // Private files are signed later by withPrivateUrls().
+    coverUrl: row.visibility === 'private' ? '' : publicUrl(row.cover_path),
     fileName,
-    downloadUrl: row.original_path ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
+    downloadUrl: row.original_path && row.visibility !== 'private' ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
   };
 }
 
@@ -234,15 +297,20 @@ function toTsQuery(q) {
 
 export async function listPubs({ q = '', category = '', owner = '', limit = 60 } = {}) {
   await init();
-  let query = client.from('publications').select(PUB_COLUMNS)
-    .eq('status', 'published')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (category && category !== 'All') query = query.eq('category', category);
-  if (owner) query = query.eq('owner', owner);
   const ts = toTsQuery(q);
-  if (ts) query = query.textSearch('search', ts, { config: 'simple' });
-  const { data, error } = await query;
+  const { data, error } = await pubQuery((cols) => {
+    let query = client.from('publications').select(cols)
+      .eq('status', 'published')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    // Only public ones are listed (the policies hide private ones; this also leaves out
+    // unlisted ones the owner can see in their own listings).
+    if (visReady) query = query.eq('visibility', 'public');
+    if (category && category !== 'All') query = query.eq('category', category);
+    if (owner) query = query.eq('owner', owner);
+    if (ts) query = query.textSearch('search', ts, { config: 'simple' });
+    return query;
+  });
   if (error) throw error;
   return data.map(normalize);
 }
@@ -250,11 +318,11 @@ export async function listPubs({ q = '', category = '', owner = '', limit = 60 }
 export async function myPubs() {
   await init();
   if (!session) return [];
-  const { data, error } = await client.from('publications').select(PUB_COLUMNS)
+  const { data, error } = await pubQuery((cols) => client.from('publications').select(cols)
     .eq('owner', session.user.id)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false }));
   if (error) throw error;
-  return data.map(normalize);
+  return withPrivateUrls(data.map(normalize));
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -263,9 +331,9 @@ export const isCloudId = (id) => UUID.test(id);
 export async function getPub(id) {
   if (!isCloudId(id)) return null;
   await init();
-  const { data, error } = await client.from('publications').select(PUB_COLUMNS).eq('id', id).maybeSingle();
+  const { data, error } = await pubQuery((cols) => forPub(client.from('publications').select(cols).eq('id', id), id).maybeSingle());
   if (error) throw error;
-  return data ? normalize(data) : null;
+  return data ? (await withPrivateUrls([normalize(data)]))[0] : null;
 }
 
 const PAGE_COLUMNS = 'idx, type, path, thumb_path, poster_path, width, height, duration_s';
@@ -279,23 +347,29 @@ const missingColumn = (e, re) => !!e && re.test(e.message || '') && (e.code === 
 
 export async function getPages(pub) {
   await init();
-  const run = (cols) => client.from('pages').select(cols).eq('publication_id', pub.id).order('idx');
+  const run = (cols) => forPub(client.from('pages').select(cols).eq('publication_id', pub.id), pub.id).order('idx');
   let cols = [PAGE_COLUMNS, ORIGINAL_COLUMNS, EMBED_COLUMNS];
   let { data, error } = await run(cols.join(', '));
   // Older databases: drop the columns of migrations that have not been run.
   if (missingColumn(error, EMBED_RE)) { cols = cols.filter((c) => c !== EMBED_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (missingColumn(error, ORIGINAL_RE)) { cols = cols.filter((c) => c !== ORIGINAL_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (error) throw error;
+  // Private books: every file is signed in one request.
+  let url = publicUrl;
+  if (pub.visibility === 'private') {
+    const urls = await signPaths(data.flatMap((p) => [p.path, p.thumb_path, p.poster_path, p.original_path]));
+    url = (path) => (path ? urls.get(path) || '' : '');
+  }
   return data.map((p) => {
     if (p.type === 'embed') {
       return { type: 'embed', embed: { provider: p.embed_provider, id: p.embed_id, url: p.embed_url }, src: '', thumb: '', poster: '', width: null, height: null, original: null };
     }
     const isPdf = !!p.original_path && (p.original_page !== null && p.original_page !== undefined || /\.pdf$/i.test(p.original_path));
     return {
-      type: p.type, src: publicUrl(p.path), thumb: publicUrl(p.thumb_path), poster: publicUrl(p.poster_path),
+      type: p.type, src: url(p.path), thumb: url(p.thumb_path), poster: url(p.poster_path),
       width: p.width, height: p.height, duration: p.duration_s,
       original: p.original_path ? {
-        src: publicUrl(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
+        src: url(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
         width: p.original_width, height: p.original_height, isPdf,
       } : null,
     };
@@ -310,9 +384,66 @@ export async function updatePub(id, fields) {
   if ('category' in fields) row.category = fields.category;
   if ('allowDownload' in fields) row.allow_download = fields.allowDownload;
   if ('allowShare' in fields) row.allow_share = fields.allowShare;
-  const { data, error } = await client.from('publications').update(row).eq('id', id).select(PUB_COLUMNS).single();
+  const { data, error } = await pubQuery((cols) => client.from('publications').update(row).eq('id', id).select(cols).single());
   if (error) throw error;
-  return normalize(data);
+  return (await withPrivateUrls([normalize(data)]))[0];
+}
+
+/**
+ * Makes a publication public, unlisted or private, then moves its files to the matching bucket
+ * (private files live in the locked bucket). Safe to call again if a move was interrupted:
+ * it only moves what is still in the wrong bucket.
+ */
+export async function setVisibility(pub, visibility) {
+  await init();
+  if (!['public', 'unlisted', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
+  if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can change who can see this.');
+  if (!visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update. See SETUP-SUPABASE.md.');
+  if (visibility !== 'public' && !['pro', 'team'].includes((await getMyProfile())?.plan)) {
+    throw new Error('Unlisted and private publications are part of the Pro plan.');
+  }
+  // Files move first, the row changes after. A book is never marked private while its files
+  // are still public, and if the move stops halfway the row keeps its old value, so choosing
+  // the same option again (even after a reload) finishes the move.
+  await moveFiles(pub.owner, pub.id, visibility);
+  const { data, error } = await pubQuery((cols) => client.from('publications').update({ visibility }).eq('id', pub.id).select(cols).single());
+  if (error) {
+    // Put the files back where the unchanged row expects them.
+    await moveFiles(pub.owner, pub.id, pub.visibility || 'public').catch((e) => console.warn('Could not move files back', e));
+    if (/pro plan/i.test(error.message || '')) throw new Error('Unlisted and private publications are part of the Pro plan.');
+    throw error;
+  }
+  return (await withPrivateUrls([normalize(data)]))[0];
+}
+
+/** Finishes a file move that was interrupted: puts files where the current setting needs them. */
+export async function repairFiles(pub) {
+  await init();
+  if (!visReady || !session || session.user.id !== pub.owner) return;
+  await moveFiles(pub.owner, pub.id, pub.visibility || 'public');
+}
+
+/** Moves every file of a publication into the bucket its visibility needs. */
+async function moveFiles(owner, id, visibility) {
+  const to = bucketFor(visibility);
+  const from = to === PRIVATE_BUCKET ? SUPABASE_BUCKET : PRIVATE_BUCKET;
+  const folder = `${owner}/${id}`;
+  const src = client.storage.from(from);
+  for (let guard = 0; guard < 50; guard++) {
+    const { data, error } = await src.list(folder, { limit: 100 });
+    if (error) throw error;
+    const files = (data || []).filter((f) => f.id); // entries without an id are folders
+    if (!files.length) return;
+    const failed = [];
+    for (const f of files) {
+      const path = `${folder}/${f.name}`;
+      const { error: mvErr } = await src.move(path, path, { destinationBucket: to });
+      if (mvErr) failed.push(mvErr.message || f.name);
+    }
+    if (failed.length) {
+      throw new Error(`${failed.length} file${failed.length === 1 ? '' : 's'} could not be moved (${failed[0]}), so who can see it was not changed. Save again to finish.`);
+    }
+  }
 }
 
 // ------------------------------------------------------------------ comments (0004_comments.sql)
@@ -338,10 +469,10 @@ export const canPin = () => pinsReady;
  */
 export async function getComments(pubId) {
   await init();
-  const list = () => client.from('comments').select(commentColumns()).eq('publication_id', pubId).order('created_at').limit(500);
+  const list = () => forPub(client.from('comments').select(commentColumns()).eq('publication_id', pubId), pubId).order('created_at').limit(500);
   let [{ data: rows, error }, { data: pub, error: pubErr }] = await Promise.all([
     list(),
-    client.from('publications').select('allow_comments').eq('id', pubId).maybeSingle(),
+    forPub(client.from('publications').select('allow_comments').eq('id', pubId), pubId).maybeSingle(),
   ]);
   if (pinsReady && missingColumn(error, PIN_COLS)) {
     pinsReady = false;
@@ -368,7 +499,7 @@ export async function addComment(pubId, body, page = null, pin = null) {
     row.x = Math.round(pin.x * 10000) / 10000;
     row.y = Math.round(pin.y * 10000) / 10000;
   }
-  const { data, error } = await client.from('comments').insert(row).select(commentColumns()).single();
+  const { data, error } = await forPub(client.from('comments').insert(row).select(commentColumns()), pubId).single();
   if (error) {
     if (/row-level security/i.test(error.message || '')) throw new Error('Comments are turned off for this publication.');
     if (missingColumn(error, PIN_COLS)) { pinsReady = false; throw new Error(PIN_SETUP); }
@@ -391,8 +522,8 @@ export async function setAllowComments(pubId, allowed) {
   if (error) throw error;
 }
 
-async function removeFolder(folder) {
-  const bucket = client.storage.from(SUPABASE_BUCKET);
+async function removeFolder(folder, bucketName = SUPABASE_BUCKET) {
+  const bucket = client.storage.from(bucketName);
   for (let guard = 0; guard < 20; guard++) {
     const { data, error } = await bucket.list(folder, { limit: 1000 });
     if (error || !data?.length) return;
@@ -404,7 +535,10 @@ async function removeFolder(folder) {
 
 export async function deletePub(pub) {
   await init();
-  await removeFolder(`${pub.owner}/${pub.id}`);
+  const folder = `${pub.owner}/${pub.id}`;
+  await removeFolder(folder, bucketFor(pub.visibility));
+  // Leftovers of an interrupted move can sit in the other bucket.
+  await removeFolder(folder, pub.visibility === 'private' ? SUPABASE_BUCKET : PRIVATE_BUCKET).catch(() => {});
   const { error } = await client.from('publications').delete().eq('id', pub.id);
   if (error) throw error;
 }
@@ -425,8 +559,14 @@ export async function getEditablePages(pub) {
   await init();
   const { data, error } = await client.from('pages').select('*').eq('publication_id', pub.id).order('idx');
   if (error) throw error;
+  const thumbOf = (r) => r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '');
+  let url = publicUrl;
+  if (pub.visibility === 'private') {
+    const urls = await signPaths(data.map(thumbOf));
+    url = (path) => (path ? urls.get(path) || '' : '');
+  }
   const items = data.map((r, i) => ({
-    existing: { row: r }, type: r.type, thumbUrl: publicUrl(r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '')),
+    existing: { row: r }, type: r.type, thumbUrl: url(thumbOf(r)),
     width: r.width, height: r.height, duration: r.duration_s,
     embed: r.type === 'embed' ? { provider: r.embed_provider, id: r.embed_id, url: r.embed_url } : null,
     // Labels describe the page itself, not its old position (which changes as pages move).
@@ -449,7 +589,8 @@ export async function savePages(pub, items, onProgress) {
   await init();
   if (!session) throw new Error('Sign in to edit pages.');
   if (session.user.id !== pub.owner) throw new Error('Only the publisher can edit these pages.');
-  const bucket = client.storage.from(SUPABASE_BUCKET);
+  const bucketName = bucketFor(pub.visibility);
+  const bucket = client.storage.from(bucketName);
   const folder = `${pub.owner}/${pub.id}`;
   const tag = Date.now().toString(36);
   const [{ data: oldRows, error: e1 }, { data: pubRow, error: e2 }] = await Promise.all([
@@ -494,7 +635,7 @@ export async function savePages(pub, items, onProgress) {
         await uploadObject(j.path, j.blob, j.mime, (loaded) => {
           done.set(j, loaded);
           onProgress?.({ overall: 0.8 * ([...done.values()].reduce((s, v) => s + v, 0) / total), text: 'Uploading new pages' });
-        });
+        }, bucketName);
         uploaded.push(j.path);
       }
     };
@@ -548,7 +689,7 @@ export async function savePages(pub, items, onProgress) {
   let coverPath = r0.type === 'image' ? r0.path : r0.type === 'video' ? (r0.poster_path || r0.thumb_path) : null;
   if (!coverPath) {
     const blob = await makeCover(items[0].existing ? { type: r0.type, embed: items[0].embed } : items[0]);
-    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type); }
+    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type, null, bucketName); }
   }
   const { error: upErr } = await client.from('publications').update({ page_count: rows.length, ...(coverPath ? { cover_path: coverPath } : {}) }).eq('id', pub.id);
   if (upErr) throw upErr;
@@ -571,15 +712,17 @@ export async function savePages(pub, items, onProgress) {
 
 // ------------------------------------------------------------------ publishing
 /** Uploads one object with XHR so we get upload progress. */
-function uploadObject(path, blob, contentType, onProgress) {
+function uploadObject(path, blob, contentType, onProgress, bucketName = SUPABASE_BUCKET) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const url = `${SUPABASE_URL}/storage/v1/object/${SUPABASE_BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}`;
+    const url = `${SUPABASE_URL}/storage/v1/object/${bucketName}/${path.split('/').map(encodeURIComponent).join('/')}`;
     xhr.open('POST', url);
     xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
     xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
     xhr.setRequestHeader('x-upsert', 'false');
-    xhr.setRequestHeader('cache-control', 'max-age=31536000');
+    // Files are cached for an hour only (in both buckets, since a move keeps this header), so
+    // making a book private takes effect soon.
+    xhr.setRequestHeader('cache-control', 'max-age=3600');
     xhr.setRequestHeader('Content-Type', contentType || blob.type || 'application/octet-stream');
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded, e.total);
     xhr.onload = () => {
@@ -609,6 +752,9 @@ export async function publish(meta, pages, cover, original, onProgress) {
   const id = crypto.randomUUID();
   const folder = `${uid}/${id}`;
   const pad = (i) => String(i + 1).padStart(4, '0');
+  const visibility = ['unlisted', 'private'].includes(meta.visibility) ? meta.visibility : 'public';
+  if (visibility !== 'public' && !visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update.');
+  const bucketName = bucketFor(visibility);
 
   // Plan every object up front so the overall bar can be weighted by bytes.
   const jobs = [];
@@ -650,8 +796,12 @@ export async function publish(meta, pages, cover, original, onProgress) {
     const { error: insErr } = await client.from('publications').insert({
       id, owner: uid, kind: meta.kind, title: meta.title, description: meta.description, category: meta.category,
       page_count: pages.length, allow_download: meta.allowDownload, allow_share: meta.allowShare, status: 'draft',
+      ...(visibility !== 'public' ? { visibility } : {}),
     });
-    if (insErr) throw insErr;
+    if (insErr) {
+      if (/pro plan/i.test(insErr.message || '')) throw new Error('Unlisted and private publications are part of the Pro plan.');
+      throw insErr;
+    }
     created = true;
 
     // Upload up to three objects at a time.
@@ -659,7 +809,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
     const worker = async () => {
       while (next < jobs.length) {
         const job = jobs[next++];
-        await uploadObject(job.path, job.blob, job.mime, (loaded) => report(job, loaded));
+        await uploadObject(job.path, job.blob, job.mime, (loaded) => report(job, loaded), bucketName);
       }
     };
     await Promise.all([worker(), worker(), worker()]);
@@ -699,7 +849,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
     if (upErr) throw upErr;
     return id;
   } catch (err) {
-    try { await removeFolder(folder); } catch (e) { console.warn('Cleanup of uploaded files failed', e); }
+    try { await removeFolder(folder, bucketName); } catch (e) { console.warn('Cleanup of uploaded files failed', e); }
     if (created) {
       try { await client.from('publications').delete().eq('id', id); } catch (e) { console.warn('Cleanup of draft failed', e); }
     }

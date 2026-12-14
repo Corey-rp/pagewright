@@ -114,6 +114,21 @@ To let readers pin a comment to a spot on a page, paste the contents of `supabas
 
 Until you run it, comments keep working without pins: the reader hides its pin buttons and a note appears in the browser console.
 
+## Updating an existing install: run 0006_visibility.sql
+
+To let publishers choose **Public**, **Unlisted** or **Private**, paste the contents of `supabase/migrations/0006_visibility.sql` into the SQL Editor and run it once (after 0005). It is safe to run again. It adds:
+
+- `pagewright.profiles.plan`: `free` (the default), `pro` or `team`. Users cannot change it themselves; you change it with SQL, for example `update pagewright.profiles set plan = 'pro' where handle = 'someone';`. The migration sets the `corey_rp` account to `pro`: change that line first if your username is different.
+- `pagewright.publications.visibility`: `public` (the default, so nothing changes for existing books), `unlisted` or `private`. A trigger allows unlisted and private only on the Pro and Team plans; making a book public again is always allowed.
+- New read rules. Public books work as before. Unlisted books are left out of the shelf, search and profiles, and can only be read by someone who asks for that one book (a shared link or an embed). Private books can only be read by their owner, signed in. Comments follow the same rules, and views of private books are not counted.
+- A new storage bucket, **pagewright-private**, which is not public, with four policies named `pagewright_private_owner_*` that let each user read and write only their own folder. Files of private books move there and are shown to the owner through links that expire after six hours.
+
+Until you run it, the site keeps working and every book is public; choosing Unlisted or Private shows a message pointing here.
+
+If you ever run 0001_init.sql again after 0006, run 0006 again too: 0001 makes every profile column readable, and 0006 is what hides `plan`.
+
+Files uploaded before this update were sent with a one-year browser cache. Making one of those books private locks the files, but copies already cached by readers' browsers or the CDN can last until that expires.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.
@@ -127,9 +142,9 @@ MP4 (H.264) plays in every browser. WebM plays everywhere except some older iPho
 
 ## Removing Pagewright from the project
 
-1. **Storage > pagewright-media > Empty bucket.** Supabase does not allow deleting stored files with SQL.
+1. **Storage > pagewright-media > Empty bucket**, and the same for **pagewright-private** if you ran 0006. Supabase does not allow deleting stored files with SQL.
 2. In the **SQL Editor**, paste and run `supabase/rollback.sql`. It drops the `pagewright` schema (all publications, pages and profiles) and its four storage policies.
-3. **Storage > pagewright-media > Delete bucket.** Newer Supabase projects block deleting buckets with SQL, so the script leaves the bucket and prints a notice; delete it from the Storage page.
+3. **Storage > pagewright-media > Delete bucket** (and pagewright-private). Newer Supabase projects block deleting buckets with SQL, so the script leaves the bucket and prints a notice; delete it from the Storage page.
 4. Remove `pagewright` from **Exposed schemas**, and remove the two Pagewright **Redirect URLs**.
 5. Empty the values in `js/config.js` to return the site to local-only mode.
 

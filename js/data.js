@@ -111,6 +111,13 @@ export const canDownload = (pub, user = null) => canDownloadBook(pub, user) || c
 
 export const { triggerDownload, getPdfSource, getThumbs } = store;
 
+/** Who can see a cloud publication: 'public', 'unlisted' or 'private' (0006_visibility.sql). */
+export async function setVisibility(pub, visibility) {
+  return (await cloud()).setVisibility(pub, visibility);
+}
+/** Unlisted and private publications are part of the Pro (and Team) plan. */
+export const hasPro = (user) => ['pro', 'team'].includes(user?.profile?.plan);
+
 /**
  * Publishes processed pages. Local mode stores them in IndexedDB; cloud mode uploads them.
  * Returns the new publication id.

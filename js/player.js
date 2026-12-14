@@ -34,7 +34,7 @@ export class VideoPlayer {
           ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="Open on Pagewright">${esc(p.title)}</a>`
           : `<h1 class="reader-title">${esc(p.title)}</h1>`}
         <div class="reader-tools">
-          ${p.allowShare !== false ? btn('share', 'Share', 'share') : ''}
+          ${p.allowShare !== false && p.visibility !== 'private' ? btn('share', 'Share', 'share') : ''}
           ${canDownload(p, this.user) ? btn('download', 'Download video', 'download') : ''}
         </div>
       </header>
