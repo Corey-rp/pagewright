@@ -12,6 +12,7 @@ import { Reader } from './reader.js';
 import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
+import { formatPrice, buyPublication } from './sales.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
 import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
@@ -39,7 +40,7 @@ function visibilityField(current, user) {
   </fieldset>`;
 }
 
-function coverHtml(p, { eager = false } = {}) {
+export function coverHtml(p, { eager = false } = {}) {
   const badge = p.source === 'local' ? '<span class="badge">On this device</span>'
     : p.status === 'draft' ? '<span class="badge">Draft</span>'
     : VIS_LABEL[p.visibility] ? `<span class="badge">${VIS_LABEL[p.visibility]}</span>` : '';
@@ -51,7 +52,7 @@ function coverHtml(p, { eager = false } = {}) {
 const cardHtml = (p, tag = 'h2') => `
   <article class="card"><a href="#/doc/${esc(p.id)}">
     ${coverHtml(p)}
-    <span class="kicker">${esc(p.category || 'Other')}</span>
+    <span class="kicker">${esc(p.category || 'Other')}${p.price != null ? `<span class="price-tag">${esc(formatPrice(p.price, p.currency))}</span>` : ''}</span>
     <${tag}>${esc(p.title)}</${tag}>
     <p class="meta">${esc(pubMeta(p))}</p>
   </a></article>`;
@@ -777,7 +778,7 @@ export async function editPages(main, id) {
 }
 
 // ------------------------------------------------------------------ publication page
-export async function doc(main, id) {
+export async function doc(main, id, paid = false) {
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) return notFound(main);
   setTitle(p.title);
@@ -789,6 +790,9 @@ export async function doc(main, id) {
     ? `<a href="#/u/${esc(p.publisherHandle)}">${esc(p.publisher)}</a>`
     : esc(p.publisher || 'Independent');
   const format = p.format === 'pdf' ? 'PDF' : isVideo ? 'Video' : 'Flipbook';
+  const forSale = p.price != null && !isOwner;
+  const locked = forSale && !p.purchased;
+  const priceLabel = p.price != null ? formatPrice(p.price, p.currency) : '';
   main.innerHTML = `
   <article class="wrap doc">
     <div class="doc__cover"><a href="#/read/${esc(p.id)}" aria-label="${isVideo ? 'Watch' : 'Read'} ${esc(p.title)}">${coverHtml(p, { eager: true })}</a></div>
@@ -801,15 +805,21 @@ export async function doc(main, id) {
         <div><dt>${isVideo ? 'Type' : 'Pages'}</dt><dd>${isVideo ? 'Video' : (p.pages || '-')}</dd></div>
         <div><dt>${p.source === 'cloud' ? 'Views' : 'Views here'}</dt><dd>${Number(viewCount(p) || 0).toLocaleString()}</dd></div>
         <div><dt>Format</dt><dd>${format}</dd></div>
+        ${p.price != null ? `<div><dt>Price</dt><dd>${esc(priceLabel)}</dd></div>` : ''}
       </dl>
       ${p.description ? `<p class="doc__desc">${esc(p.description)}</p>` : ''}
       <div class="doc__actions">
-        <a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>
+        ${locked ? `<button class="btn btn--primary" type="button" data-buy>Buy for ${esc(priceLabel)}</button>
+        <a class="btn" href="#/read/${esc(p.id)}">${icon('book')}Read the first ${Math.min(p.previewPages, p.pages || p.previewPages)} pages</a>`
+        : `<a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>`}
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && isOwner ? '<a class="btn" href="#/me">Edit</a>' : ''}
         ${isOwner && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
         ${isOwner ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
+      ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
+      ${locked ? '<p class="doc__note" data-paying hidden>Payment received. Unlocking your copy...</p>' : ''}
+      ${isOwner && p.price != null ? `<p class="doc__note">For sale at ${esc(priceLabel)}. Readers see the first ${p.previewPages} pages free. Change it under <a href="#/dashboard/sales">Dashboard, Sales</a>.</p>` : ''}
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
         : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>'
@@ -832,6 +842,22 @@ export async function doc(main, id) {
     }).catch(() => {});
   }
   $('[data-download]', main)?.addEventListener('click', () => openDownloadDialog(p, document.body, user));
+  $('[data-buy]', main)?.addEventListener('click', (e) => buyPublication(p, e.currentTarget));
+  // Back from Stripe: the webhook records the purchase within a few seconds.
+  if (paid && locked) {
+    const note = $('[data-paying]', main);
+    if (note) note.hidden = false;
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!main.isConnected) return;
+      if (await cloud().then((c) => c.hasPurchased(p.id)).catch(() => false)) {
+        toast('Thank you! Your copy is unlocked.');
+        location.replace(`#/doc/${p.id}`);
+        return;
+      }
+    }
+    if (note) note.textContent = 'Payment received. Your copy is taking longer than usual to unlock: reload this page in a minute.';
+  }
   $('[data-delete]', main)?.addEventListener('click', async (e) => {
     const where = p.source === 'local' ? 'from this browser' : 'for everyone';
     if (!window.confirm(`Delete "${p.title}" ${where}? This cannot be undone.`)) return;

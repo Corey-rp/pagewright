@@ -22,6 +22,7 @@ import { Pins } from './pins.js';
 import { trackEvent } from './analytics.js';
 import { ReadTracker } from './readstats.js';
 import { PageLinks } from './pagelinks.js';
+import { formatPrice, buyPublication } from './sales.js';
 import { PROVIDERS, embedFrom, embedLabel, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -269,11 +270,16 @@ export class Reader {
         page.setAttribute('role', 'group');
         page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${embedLabel(m.embed)}`);
         sheet.append(this.embedBox(i, m));
+      } else if (m?.type === 'paywall') {
+        page.classList.add('pw-page--paywall');
+        page.setAttribute('role', 'group');
+        page.setAttribute('aria-label', 'The rest of this publication is for sale');
+        sheet.append(this.paywallBox(m));
       } else {
         page.setAttribute('role', 'img');
         page.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
       }
-      if (m?.type === 'video' || m?.type === 'embed') {
+      if (m?.type === 'video' || m?.type === 'embed' || m?.type === 'paywall') {
         // poster / card is part of the box
       } else if (this.thumbUrls[i]) {
         const img = new Image();
@@ -286,6 +292,23 @@ export class Reader {
       this.pageEls.push(page);
       this.rendered[i] = 0;
     }
+  }
+
+  // ---------------------------------------------------------------- paywall (books for sale)
+  paywallBox(m) {
+    const box = document.createElement('div');
+    box.className = 'pw-paywall';
+    const price = formatPrice(m.price, m.currency);
+    box.innerHTML = `
+      <p class="pw-paywall__kicker">${m.preview} of ${m.total} pages free</p>
+      <p class="pw-paywall__title">Keep reading</p>
+      <p class="pw-paywall__text">Buy this publication to read all ${m.total} pages, on any device, whenever you like.</p>
+      <button class="btn btn--primary pw-paywall__buy" type="button" data-buy>Buy for ${esc(price)}</button>
+      <p class="pw-paywall__note">Secure payment by Stripe</p>`;
+    // The page-turn library listens for presses on pages; keep the button's own.
+    ['pointerdown', 'mousedown', 'touchstart'].forEach((t) => box.addEventListener(t, (e) => e.stopPropagation(), { passive: true }));
+    $('[data-buy]', box).addEventListener('click', () => buyPublication(this.pub, $('[data-buy]', box), { embed: this.embed }));
+    return box;
   }
 
   // ---------------------------------------------------------------- video pages
@@ -669,6 +692,7 @@ export class Reader {
         else this.releaseVideo(p);
         continue;
       }
+      if (m.type === 'paywall') continue;
       if (m.type === 'embed') {
         // Only the open spread keeps a player; turning away goes back to the card.
         const box = $('.pw-embed', sheet);
@@ -1073,6 +1097,11 @@ export class Reader {
         el.setAttribute('role', 'group');
         el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}: ${embedLabel(m.embed)}`);
         el.append(this.embedBox(i, m));
+      } else if (m?.type === 'paywall') {
+        el.classList.add('vpage--paywall');
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', 'The rest of this publication is for sale');
+        el.append(this.paywallBox(m));
       } else {
         el.setAttribute('role', 'img');
         el.setAttribute('aria-label', `Page ${i + 1} of ${this.n}`);
@@ -1143,6 +1172,7 @@ export class Reader {
     el.dataset.loaded = '1';
     const m = this.media?.[i];
     if (m?.type === 'video') { this.attachVideo(i, $('.pw-media', el)); return; }
+    if (m?.type === 'paywall') return;
     if (m?.type === 'embed') {
       const box = $('.pw-embed', el);
       if (box?.dataset.provider && autoLoad(box.dataset.provider)) this.loadEmbed(i, box);
@@ -1186,6 +1216,7 @@ export class Reader {
     const m = this.media?.[i];
     if (m?.type === 'video') { this.releaseVideo(i, $('.pw-media', el)); return; }
     if (m?.type === 'embed') { this.unloadEmbed($('.pw-embed', el)); return; }
+    if (m?.type === 'paywall') return;
     $('img.pw-full', el)?.remove();
     if (this.vJobs.has(i)) { this.vJobs.get(i).cancel(); this.vJobs.delete(i); }
     $$('canvas.pw-canvas', el).forEach((c) => { c.width = 0; c.height = 0; c.remove(); });

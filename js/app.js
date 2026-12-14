@@ -20,8 +20,12 @@ const routes = [
   [/^#\/features\/?$/, () => content.features(main), 'features'],
   [/^#\/use-cases(?:\/([\w-]+))?\/?$/, (m) => content.useCases(main, m[1]), 'use-cases'],
   [/^#\/resources(?:\/([\w-]+))?\/?$/, (m) => content.resources(main, m[1]), 'resources'],
+  [/^#\/(terms|privacy|refunds)\/?$/, (m) => content.legal(main, m[1]), ''],
   [/^#\/help(?:\/((?:topic\/)?[\w-]+))?\/?(?:#[\w-]+)?$/, (m) => content.help(main, m[1]), 'help'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
+  [/^#\/doc\/([\w-]+)\/paid\/?$/, (m) => views.doc(main, m[1], true), ''],
+  [/^#\/dashboard\/sales\/?$/, () => dash.sales(main), 'dashboard'],
+  [/^#\/dashboard\/purchases\/?$/, () => dash.purchases(main), 'dashboard'],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
   [/^#\/embed\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2], true), 'embed'],
@@ -103,6 +107,8 @@ function renderAccount(user) {
       <p class="account__who"><strong>${esc(name)}</strong>${user.profile?.handle ? `<span>@${esc(user.profile.handle)}</span>` : ''}<span class="plan-badge plan-badge--${views.planOf(user)}">${esc(views.planName(user))} plan</span></p>
       <a href="#/dashboard">Dashboard</a>
       <a href="#/dashboard/stats">Statistics</a>
+      <a href="#/dashboard/sales">Sales</a>
+      <a href="#/dashboard/purchases">Purchases</a>
       ${user.profile?.handle ? `<a href="#/u/${esc(user.profile.handle)}">Public profile</a>` : ''}
       <a href="#/settings">Profile settings</a>
       <a href="#/pricing">Plans and pricing</a>
@@ -148,6 +154,7 @@ const MENUS = {
       ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
       ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
       ['lock', 'Privacy', 'Public, unlisted or private', '#/help/visibility'],
+      ['tag', 'Digital sales', 'Sell with a free preview, paid by Stripe', '#/help/sell'],
     ] }, { title: 'Works with', items: [
       ['code', 'WordPress', 'Embed in a post or page', '#/help/embed-wordpress'],
       ['code', 'Squarespace', 'Embed with a Code block', '#/help/embed-squarespace'],

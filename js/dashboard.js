@@ -2,12 +2,15 @@
 // Publications (views.me) and Collections render inside the same shell.
 import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
 import { cloud } from './data.js';
-import { requireUser, planOf, planName } from './views.js';
+import { requireUser, planOf, planName, coverHtml } from './views.js';
+import { formatPrice, CURRENCIES } from './sales.js';
 
 const NAV = [
   ['publications', 'Publications', '#/dashboard'],
   ['stats', 'Statistics', '#/dashboard/stats'],
   ['collections', 'Collections', '#/dashboard/collections'],
+  ['sales', 'Sales', '#/dashboard/sales'],
+  ['purchases', 'Purchases', '#/dashboard/purchases'],
   ['plan', 'Plan', '#/dashboard/plan'],
 ];
 
@@ -578,5 +581,135 @@ export async function links(main, pubId) {
     }
   });
   images.forEach((p) => { p.saved = [...p.links]; });
+  return null;
+}
+
+// ------------------------------------------------------------------ sales (0011_sales.sql)
+const FEE_PERCENT = 5;
+const sumBy = (rows) => {
+  const out = {};
+  rows.forEach((r) => { out[r.currency] = (out[r.currency] || 0) + r.amount - r.fee; });
+  return Object.entries(out);
+};
+
+export async function sales(main) {
+  setTitle('Sales');
+  const user = await requireUser(main, { title: 'Sign in to sell your publications.', lede: 'Set a price, show a few pages free, and get paid through Stripe.', returnTo: '#/dashboard/sales' });
+  if (!user) return null;
+  const host = dashShell(main, 'sales', user);
+  host.innerHTML = '<div class="dash__head"><h1>Sales</h1></div><p class="meta">Loading...</p>';
+  const c = await cloud();
+  if (!c.canSell()) {
+    host.innerHTML = '<div class="dash__head"><h1>Sales</h1></div><p class="notice">Selling needs the 0011_sales.sql database update and the Stripe functions. See SETUP-SUPABASE.md.</p>';
+    return null;
+  }
+  const [status, pubs, rows] = await Promise.all([
+    c.sellerStatus().catch((err) => ({ error: err.message })),
+    c.myPubs().catch(() => []),
+    c.listMySales().catch(() => []),
+  ]);
+  const ready = !!status.charges_enabled;
+  const sellable = pubs.filter((p) => p.status === 'published' && p.kind !== 'video');
+  const paid = (rows || []).filter((r) => r.status === 'paid');
+  const totals = sumBy(paid);
+
+  const account = status.error
+    ? `<p class="notice">${esc(status.error)}</p>`
+    : !status.connected
+      ? `<p>Connect a Stripe account to get paid. Buyers pay by card and the money goes to your Stripe account. Pagewright keeps ${FEE_PERCENT}% of each sale plus the card processing fee (about 2.9% + 30c).</p>
+         <button class="btn btn--primary" type="button" data-onboard>Connect Stripe</button>`
+      : !ready
+        ? `<p>Stripe needs a few more details before you can take payments.</p>
+           <button class="btn btn--primary" type="button" data-onboard>Finish setting up Stripe</button>`
+        : `<p><span class="sale-ok">Ready to sell.</span> Payouts go to your Stripe account on Stripe's schedule.</p>
+           <button class="btn" type="button" data-stripe>Open Stripe dashboard</button>`;
+
+  host.innerHTML = `
+    <div class="dash__head"><h1>Sales</h1>
+      <p>Sell publications with a free preview. Readers buy once and read on any device.</p></div>
+    ${status.test ? '<p class="sale-test"><strong>Test mode.</strong> No real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>' : ''}
+    <section class="dash__section sale-account" aria-labelledby="h-acct"><h2 id="h-acct">Payouts</h2>${account}</section>
+    <dl class="tiles">
+      <div class="tile"><dt>Sales</dt><dd>${paid.length}</dd></div>
+      <div class="tile"><dt>Earned after fees</dt><dd>${totals.length ? totals.map(([cur, v]) => esc(formatPrice(v, cur))).join(' + ') : formatPrice(0)}</dd></div>
+    </dl>
+    <section class="dash__section" aria-labelledby="h-prices"><h2 id="h-prices">Prices</h2>
+      ${!ready ? '<p class="meta">Connect Stripe above to set prices.</p>' : ''}
+      ${sellable.length ? `<ul class="prices">${sellable.map((p) => `
+        <li class="price-row" data-id="${esc(p.id)}">
+          <div class="price-row__pub">${coverHtml(p)}<div><strong>${esc(p.title)}</strong>
+            <span class="meta">${p.pages || 0} pages${p.visibility !== 'public' ? `, ${esc(p.visibility)}: make it public to sell` : ''}</span>
+            <span class="meta">${p.price != null ? `For sale at ${esc(formatPrice(p.price, p.currency))}` : 'Free'}</span></div></div>
+          <form class="price-row__form" data-price-form>
+            <label><span>Price</span><input name="price" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
+            <label><span>Currency</span><select name="currency" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>${CURRENCIES.map(([v, n]) => `<option value="${v}"${v === p.currency ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+            <label><span>Free pages</span><input name="preview" type="number" min="0" max="50" value="${p.previewPages}" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
+            <div class="price-row__btns">
+              <button class="btn btn--small btn--primary" type="submit" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>Save</button>
+              ${p.price != null ? '<button class="btn btn--small" type="button" data-free>Make free</button>' : ''}
+            </div>
+          </form>
+        </li>`).join('')}</ul>` : '<p class="meta">Publish something first. Videos cannot be sold yet.</p>'}
+    </section>
+    <section class="dash__section" aria-labelledby="h-sales"><h2 id="h-sales">Recent sales</h2>
+      ${rows?.length ? `<div class="cmp-scroll"><table class="dash-table">
+        <thead><tr><th scope="col">Date</th><th scope="col">Publication</th><th scope="col">Price</th><th scope="col">Fee</th><th scope="col">Status</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td>${esc(formatDate(r.date))}</td><td><a href="#/doc/${esc(r.pubId)}">${esc(r.title)}</a></td>
+          <td>${esc(formatPrice(r.amount, r.currency))}</td><td>${esc(formatPrice(r.fee, r.currency))}</td><td>${r.status === 'paid' ? 'Paid' : 'Refunded'}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="meta">No sales yet.</p>'}
+    </section>`;
+
+  const busy = (btn, on, label) => { btn.disabled = on; if (label) btn.textContent = label; };
+  $('[data-onboard]', host)?.addEventListener('click', async (e) => {
+    busy(e.currentTarget, true, 'Opening Stripe...');
+    try { await c.startOnboarding(); } catch (err) { toast(err.message); busy(e.currentTarget, false, 'Connect Stripe'); }
+  });
+  $('[data-stripe]', host)?.addEventListener('click', async (e) => {
+    busy(e.currentTarget, true);
+    try { await c.openStripeDashboard(); } catch (err) { toast(err.message); }
+    busy(e.currentTarget, false);
+  });
+  const save = async (row, opts, btn) => {
+    const p = sellable.find((x) => x.id === row.dataset.id);
+    btn.disabled = true;
+    try {
+      await c.setPrice(p, opts);
+      toast(opts.price == null ? 'Now free to read' : `Now for sale at ${formatPrice(opts.price, opts.currency)}`);
+      sales(main);
+    } catch (err) {
+      toast(err.message || 'Could not save the price.');
+      btn.disabled = false;
+    }
+  };
+  $$('[data-price-form]', host).forEach((form) => {
+    const row = form.closest('[data-id]');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = form.price.value.trim();
+      const cents = raw === '' ? null : Math.round(Number(raw) * 100);
+      if (cents != null && !(cents >= 100 && cents <= 50000)) { toast('Prices go from 1 to 500.'); form.price.focus(); return; }
+      const preview = Math.max(0, Math.min(50, Math.floor(Number(form.preview.value) || 0)));
+      save(row, { price: cents, currency: form.currency.value, previewPages: preview }, e.submitter || $('[type=submit]', form));
+    });
+    $('[data-free]', form)?.addEventListener('click', (e) => {
+      if (!window.confirm('Make this publication free to read for everyone?')) return;
+      save(row, { price: null, currency: form.currency.value, previewPages: Number(form.preview.value) || 3 }, e.currentTarget);
+    });
+  });
+  return null;
+}
+
+export async function purchases(main) {
+  setTitle('Purchases');
+  const user = await requireUser(main, { title: 'Sign in to see your purchases.', lede: 'Publications you buy stay here, ready to read on any device.', returnTo: '#/dashboard/purchases' });
+  if (!user) return null;
+  const host = dashShell(main, 'purchases', user);
+  host.innerHTML = '<div class="dash__head"><h1>Purchases</h1></div><p class="meta">Loading...</p>';
+  const list = await (await cloud()).listMyPurchases().catch(() => []);
+  host.innerHTML = `
+    <div class="dash__head"><h1>Purchases</h1><p>Publications you bought. Open them any time, on any device where you sign in.</p></div>
+    ${list === null ? '<p class="notice">Purchases need the 0011_sales.sql database update.</p>'
+      : list.length ? `<div class="grid">${list.map((p) => `<article class="card"><a href="#/read/${esc(p.id)}">${coverHtml(p)}<span class="kicker">${esc(p.category)}</span><h2>${esc(p.title)}</h2><p class="meta">${esc(p.publisher)}</p></a></article>`).join('')}</div>`
+      : '<p class="meta">Nothing yet. Publications for sale show a price on the shelf.</p>'}`;
   return null;
 }

@@ -140,6 +140,56 @@ Run each file once, in order, after 0006. Each is safe to run again and changes 
 
 Until each is run, the site keeps working: the matching dashboard page explains which update it needs.
 
+## Selling publications (0011 and Stripe, test mode first)
+
+Publishers can sell a publication: readers see a few pages free, then pay once with a card through Stripe Checkout and read the rest on any device. Each publisher is paid into their own Stripe account (Stripe Connect, Express). Pagewright keeps a 5% fee. Nothing here uses the Supabase service role key: the Stripe functions prove themselves with a random value stored in the database.
+
+Do these steps in order. Everything below uses Stripe **test mode**, so no real money moves.
+
+1. **Database.** In the SQL Editor of the Pagewright project, run `supabase/migrations/0011_sales.sql`. Then run this and copy the result (keep it private):
+
+   ```sql
+   select value from pagewright.app_secrets where name = 'functions';
+   ```
+
+2. **Stripe account.** Create a free account at stripe.com and stay in **Test mode** (the switch at the top of the Stripe dashboard). Under Connect, choose to get started with Connect (platform or marketplace, Express accounts). Under Developers > API keys, copy the **Secret key** that starts with `sk_test_`. Never paste it into the website code or a chat.
+
+3. **Edge Functions.** In Supabase, open Edge Functions and deploy three functions, pasting the code from `supabase/functions`:
+   - `pw-connect` with "Verify JWT" on
+   - `pw-checkout` with "Verify JWT" on
+   - `pw-stripe-webhook` with "Verify JWT" **off** (Stripe signs its own requests)
+
+4. **Function secrets.** Under Edge Functions > Secrets, add:
+   - `STRIPE_SECRET_KEY`: the `sk_test_` key
+   - `PW_FUNCTIONS_SECRET`: the value from step 1
+
+5. **Stripe webhooks.** In Stripe, Developers > Webhooks, add two endpoints, both with the URL `https://<your-project>.supabase.co/functions/v1/pw-stripe-webhook`:
+   - one for events **on your account**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`
+   - one for events **on connected accounts**: `account.updated`
+
+   Copy each endpoint's signing secret (`whsec_...`) into the function secrets as `STRIPE_WEBHOOK_SECRET` and `STRIPE_CONNECT_WEBHOOK_SECRET`.
+
+6. **Try it.** Open Dashboard > Sales on the site, choose Connect Stripe and fill in Stripe's test onboarding (it offers test data). Set a price on a public publication. Then, signed in as a different account, open it, read the free pages and buy it with card `4242 4242 4242 4242`, any future date and any CVC.
+
+Optional secrets: `PW_SITE_URLS` (comma-separated site addresses allowed to start payments; defaults to the GitHub Pages site and `http://localhost:5188/`), `PW_FEE_PERCENT` (Pagewright's share, default 5), `PW_CARD_FEE_PERCENT` and `PW_CARD_FEE_FIXED` (default 2.9 and 30 cents). With this kind of payment Stripe charges its card fee to Pagewright, so the fee taken from each sale is your share plus the card fee; match these two to your Stripe pricing.
+
+**Refunds.** Refund from the payment in your Stripe dashboard and choose to also reverse the transfer (and refund the application fee), so the money comes back from the publisher, not from you. A full refund, or a card dispute, takes the reader's access back (also if you later win the dispute).
+
+**Going live later.** Switch Stripe to live mode, repeat steps 2, 4 and 5 with the live keys and new webhook endpoints, add the secret `PW_LIVE` with the value `yes` (without it the functions refuse live keys), and switch the database to live:
+
+```sql
+insert into pagewright.app_secrets (name, value) values ('live', 'yes')
+on conflict (name) do update set value = 'yes';
+```
+
+Test purchases and test payout accounts are kept apart from live ones: after the switch they unlock nothing, and every publisher connects Stripe again with their real details. Both switches (`PW_LIVE` and the database setting) must be on; if only one is, payments stay off. Then clear the test purchases, which would otherwise stop those books from ever being deleted:
+
+```sql
+delete from pagewright.purchases where not livemode;
+```
+
+How access works: a book for sale is public, and its files live in the locked bucket. Anyone can open its cover and its free pages; the owner and buyers can open everything. A full refund in Stripe takes access back.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.

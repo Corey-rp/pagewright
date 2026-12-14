@@ -298,6 +298,12 @@ const HELP = [
     ['upgrade', 'Upgrading', 'Starter, Pro and Team are not on sale yet. When they are, you will be able to upgrade from the Plan page in your Dashboard.'],
     ['password', 'Resetting your password', 'On the sign-in page choose Forgot password and follow the email. If the email does not arrive within a few minutes, check spam, then try a sign-in link instead.'],
   ]],
+  ['sales', 'Selling and buying', [
+    ['sell', 'Selling a publication', 'Open Dashboard, Sales and connect a Stripe account. Then set a price and how many pages are free to preview, and Save. Readers pay once by card and can read the whole publication on any device. The publication must be public to sell it.'],
+    ['payouts', 'Getting paid', 'Payments go to your own Stripe account, which pays out to your bank on Stripe\'s schedule. Pagewright keeps 5% of each sale plus the card processing fee (about 2.9% + 30c), so the rest is yours. Open your Stripe dashboard from Dashboard, Sales.'],
+    ['buy', 'Buying a publication', 'Open a publication with a price, read the free pages, then choose Buy. You need a free account so the publication stays yours. After paying you come back to the publication, unlocked. Find everything you bought under Purchases in your account menu.'],
+    ['refunds', 'Refunds', 'Ask Pagewright for a refund. A full refund, or a card dispute, takes the reader\'s access back. Publications that people have bought cannot be deleted, made private or turned back into drafts, so buyers keep what they paid for.'],
+  ]],
   ['works', 'Works with', [
     ['embed-wordpress', 'Embedding on WordPress', 'Copy the embed code from the Share section of your publication. In the WordPress editor, add a Custom HTML block where you want the book, paste the code and update the page. On WordPress.com, Custom HTML needs a plan that allows it; on your own WordPress site it always works.'],
     ['embed-squarespace', 'Embedding on Squarespace', 'Copy the embed code from the Share section. In the Squarespace editor, add a Code block where you want the book, paste the code and save. The reader fills the width of the block.'],
@@ -320,6 +326,7 @@ const TOPICS = {
   stats: ['chart', 'What the numbers mean and what each plan shows.'],
   collections: ['grid', 'Shelves on your profile and clickable pages.'],
   account: ['user', 'Your plan, upgrades and signing in.'],
+  sales: ['tag', 'Sell your publications and find the ones you bought.'],
   works: ['code', 'Embed your books on WordPress, Squarespace, Wix and Shopify.'],
   trouble: ['help', 'Blank pages, videos and uploads that stop.'],
 };
@@ -443,5 +450,128 @@ export function help(main, slug = null) {
       <span class="help-result__a">${x.a.length > 150 ? `${x.a.slice(0, 150).replace(/\s+\S*$/, '')}…` : x.a}</span></a></li>`).join('');
     $('.help-none', results).hidden = hits.length > 0;
   });
+  return null;
+}
+
+// ------------------------------------------------------------------ legal pages
+// Fill these in before taking live payments. Empty values fall back to the Help center.
+export const LEGAL = {
+  operator: 'Pagewright',   // the person or business that runs the site
+  email: 'reupd.business@gmail.com', // public contact address
+  region: 'the State of Georgia, USA', // governing law
+  updated: 'December 14, 2026',
+};
+const contact = () => (LEGAL.email ? `<a href="mailto:${LEGAL.email}">${LEGAL.email}</a>` : 'the <a href="#/help">Help center</a>');
+
+const LEGAL_PAGES = {
+  terms: {
+    title: 'Terms of service',
+    lede: 'The rules for using Pagewright: publishing, reading, buying and selling.',
+    body: () => [
+      ['h', 'Who we are'],
+      ['p', `Pagewright is a flipbook publishing site run by ${LEGAL.operator} ("we", "us"). By using the site or creating an account you agree to these terms. If you do not agree, please do not use Pagewright.`],
+      ['h', 'Your account'],
+      ['p', 'You need to be at least 13 to create an account, and at least 18 (or have a parent or guardian\'s permission) to buy or sell. Keep your password to yourself; you are responsible for what happens under your account. Tell us if you think someone else has used it.'],
+      ['h', 'Your publications'],
+      ['p', 'You keep every right to what you publish. You give us permission to store, process, display and deliver it, including page images, thumbnails and covers, in the ways your settings allow (public, unlisted, private, embeds, downloads and sharing). This permission ends when you delete the publication, except for copies readers already downloaded and for publications that people have bought (see Selling).'],
+      ['p', 'Only publish material you own or have permission to use. Do not publish anything illegal, hateful, sexually explicit involving minors, harassing, deceptive, or that infringes someone else\'s copyright, trademark or privacy. We may remove publications or comments that break these rules and suspend accounts that keep doing so. To report content, including copyright complaints, contact us at ' + contact() + ' with a link to it.'],
+      ['h', 'Using the site'],
+      ['p', 'Do not try to get around the paywall, other people\'s privacy settings or our limits, overload or attack the service, or scrape it in bulk. Reading, sharing links and embedding publications the way the site offers is welcome.'],
+      ['h', 'Selling publications'],
+      ['p', 'Publishers can sell a public publication for a one-time price, with some pages free to preview. Payments are processed by Stripe. Payment processing services for publishers on Pagewright are provided by Stripe and are subject to the <a href="https://stripe.com/connect-account/legal" rel="noopener">Stripe Connected Account Agreement</a>, which includes the <a href="https://stripe.com/legal" rel="noopener">Stripe Terms of Service</a> (together, the "Stripe Services Agreement"). By selling on Pagewright you agree to be bound by the Stripe Services Agreement, as Stripe may change it from time to time. As a condition of Pagewright enabling payment processing through Stripe, you agree to give us accurate and complete information about you and your business, and you authorize us to share it and transaction information related to your use of the payment processing services provided by Stripe.'],
+      ['p', 'For each sale Pagewright keeps a fee of 5% of the price plus the card processing fee (about 2.9% + 30 cents); the rest goes to your Stripe account and is paid out on Stripe\'s schedule. We will tell you before these fees change. You are responsible for your publication\'s content, for describing it honestly, and for any taxes on your income from sales.'],
+      ['p', 'Buyers keep what they paid for: once a publication has been bought, it cannot be deleted, made private or unpublished, and it stays readable to its buyers. If we have to remove a sold publication because it breaks these terms, buyers may be refunded, and the refund comes out of the publisher\'s share.'],
+      ['h', 'Buying publications'],
+      ['p', 'A purchase gives you a personal, non-transferable right to read the publication on Pagewright on any device where you sign in, for as long as the site operates. It does not transfer copyright and does not let you share or resell the publication. Refunds are covered by our <a href="#/refunds">Refund policy</a>.'],
+      ['h', 'Plans'],
+      ['p', 'Some features depend on your plan, as shown on the <a href="#/pricing">Pricing</a> page. If we change what a plan includes, we will give notice on the site first.'],
+      ['h', 'Ending your account'],
+      ['p', `You can delete your publications at any time and ask us to close your account at ${contact()}. We may suspend or close accounts that break these terms. Sections about payments, purchases already made, and limits of liability continue after an account closes.`],
+      ['h', 'No guarantees'],
+      ['p', 'Pagewright is provided "as is". We work to keep it running and your files safe, but we do not promise it will always be available or free of errors. Keep your own copies of what you publish.'],
+      ['h', 'Limits of liability'],
+      ['p', 'To the extent the law allows, we are not liable for indirect or consequential losses, lost profits or lost data, and our total liability for any claim is limited to the amount you paid us in the 12 months before it. Nothing here limits rights that the law says cannot be limited.'],
+      ['h', 'Changes'],
+      ['p', 'We may update these terms. If a change matters, we will say so on the site before it takes effect. Using Pagewright after that means you accept the new terms.'],
+      ['h', 'Law and contact'],
+      ['p', `${LEGAL.region ? `These terms are governed by the laws of ${LEGAL.region}.` : 'These terms are governed by the laws of the place where Pagewright\'s operator is based.'} Questions about these terms: ${contact()}.`],
+    ],
+  },
+  privacy: {
+    title: 'Privacy policy',
+    lede: 'What Pagewright collects, why, and what you can do about it. Short version: as little as we can, and we never sell it.',
+    body: () => [
+      ['h', 'What we collect'],
+      ['ul', [
+        '<strong>Your account:</strong> your email address and password (stored scrambled; we cannot read it).',
+        '<strong>Your profile:</strong> the handle, display name, bio and social links you choose to add.',
+        '<strong>What you publish:</strong> your files, page images, titles, descriptions, collections, page links and settings.',
+        '<strong>Comments</strong> you post, with your handle.',
+        '<strong>Purchases and sales:</strong> what was bought, when, the price, the fee and the Stripe payment reference. Your card details go straight to Stripe; we never see or store them.',
+        '<strong>Reading statistics:</strong> for publishers, anonymous counts of which pages were opened and for how long. They are not linked to your account and contain no IP address.',
+        '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
+      ]],
+      ['h', 'What stays on your device'],
+      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid) in local storage. Pagewright sets no advertising or tracking cookies. Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
+      ['h', 'Why we use it'],
+      ['p', 'To run your account, show your publications to the people you choose, process purchases and pay publishers, prevent abuse and fraud, give publishers their statistics, keep records the law requires, and improve the site.'],
+      ['h', 'Who else handles it'],
+      ['p', 'We do not sell your data or share it with advertisers. These services process it on our behalf:'],
+      ['ul', [
+        '<a href="https://supabase.com/privacy" rel="noopener">Supabase</a>: accounts, database and file storage.',
+        '<a href="https://stripe.com/privacy" rel="noopener">Stripe</a>: payments, and identity checks and payouts for publishers who sell. Stripe receives a buyer\'s email address and payment details.',
+        '<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub Pages</a>: delivers the website itself (and may log visits as any web host does).',
+        'Umami, hosted on <a href="https://vercel.com/legal/privacy-policy" rel="noopener">Vercel</a>: the cookieless page view counts.',
+      ]],
+      ['p', 'Publishers see sales of their own publications (date, price, fee) but not buyers\' email addresses or card details. We may share information when the law requires it.'],
+      ['h', 'How long we keep it'],
+      ['p', 'Your account and publications are kept until you delete them or ask us to close your account. Purchase and sale records are kept as long as tax and accounting rules require, even after an account closes. Anonymous reading statistics are kept so publishers can see their history.'],
+      ['h', 'Your choices and rights'],
+      ['p', `You can edit your profile and delete your publications and comments yourself. To get a copy of your data, correct it, or have your account deleted, contact ${contact()}. Depending on where you live (for example the EU, UK or California) you may have further rights, such as objecting to some uses; we will honour them.`],
+      ['h', 'Children'],
+      ['p', 'Pagewright is not meant for children under 13, and we do not knowingly collect their information.'],
+      ['h', 'Changes and contact'],
+      ['p', `If this policy changes in a way that matters, we will say so on the site. Questions: ${contact()}.`],
+    ],
+  },
+  refunds: {
+    title: 'Refund policy',
+    lede: 'Every publication for sale shows free preview pages, so you can see what you are buying. If something goes wrong, we will put it right.',
+    body: () => [
+      ['h', 'When you get a refund'],
+      ['ul', [
+        'You paid but could not open the publication, and we could not fix it.',
+        'You were charged more than once for the same publication.',
+        'The publication is very different from its description or free preview (for example blank pages, the wrong file or missing pages).',
+        'The publication was removed for breaking our terms.',
+      ]],
+      ['p', 'Ask within 14 days of buying. Because publications are digital and open right away, we do not refund simply for changing your mind after reading, unless the law where you live says otherwise.'],
+      ['h', 'How to ask'],
+      ['p', `Contact ${contact()} with the email address of your Pagewright account, the publication\'s title or link, and what went wrong. We answer within a few working days.`],
+      ['h', 'What happens next'],
+      ['p', 'Refunds go back to the card you paid with. Your bank usually shows it within 5 to 10 working days. A full refund also ends your access to the publication.'],
+      ['h', 'For publishers'],
+      ['p', 'Refunds come out of the sale: the publisher\'s share is reversed, and Pagewright\'s fee is returned to the buyer as well. A card dispute (chargeback) ends the buyer\'s access to the publication, and Stripe\'s dispute fee may be passed on to the publisher.'],
+    ],
+  },
+};
+
+export function legal(main, which) {
+  const page = LEGAL_PAGES[which];
+  if (!page) { location.hash = '#/'; return null; }
+  setTitle(page.title);
+  const block = ([k, t]) => (k === 'h' ? `<h2>${t}</h2>` : k === 'ul' ? `<ul>${t.map((li) => `<li>${li}</li>`).join('')}</ul>` : `<p>${t}</p>`);
+  main.innerHTML = `
+  <div class="wrap content">
+    <article class="article legal">
+      <p class="kicker">Legal</p>
+      <h1>${page.title}</h1>
+      <p class="legal__lede">${page.lede}</p>
+      <p class="meta">Last updated ${LEGAL.updated}</p>
+      ${page.body().map(block).join('')}
+      <nav class="article__more" aria-label="Other policies"><p class="kicker">Also read</p>
+        <ul>${Object.entries(LEGAL_PAGES).filter(([k]) => k !== which).map(([k, p]) => `<li><a href="#/${k}">${p.title}</a></li>`).join('')}</ul></nav>
+    </article>
+  </div>`;
   return null;
 }

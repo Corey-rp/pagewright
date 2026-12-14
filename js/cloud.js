@@ -206,10 +206,19 @@ export const publicUrl = (path) => (path ? `${SUPABASE_URL}/storage/v1/object/pu
 const PUB_BASE = 'id, owner, kind, title, description, category, page_count, cover_path, original_path, allow_download, allow_share, status, views, created_at, updated_at, profiles(handle, display_name)';
 // visibility comes from 0006_visibility.sql; until it has run, everything is public.
 let visReady = true;
-const pubCols = () => (visReady ? `${PUB_BASE}, visibility` : PUB_BASE);
-/** Runs build(columns); retries without `visibility` if 0006_visibility.sql has not run. */
+// price_cents, currency and preview_pages come from 0011_sales.sql.
+let salesReady = true;
+const SALE_COLS = ', price_cents, currency, preview_pages';
+const pubCols = () => (visReady ? `${PUB_BASE}, visibility` : PUB_BASE) + (salesReady ? SALE_COLS : '');
+/** Whether this database supports selling publications (0011_sales.sql has run). */
+export const canSell = () => salesReady;
+/** Runs build(columns); retries without columns of migrations that have not run (0006, 0011). */
 async function pubQuery(build) {
   let res = await build(pubCols());
+  if (salesReady && missingColumn(res.error, /price_cents|preview_pages|currency/)) {
+    salesReady = false;
+    res = await build(pubCols());
+  }
   if (visReady && missingColumn(res.error, /visibility/)) {
     visReady = false;
     console.warn('Unlisted and private publications are off until supabase/migrations/0006_visibility.sql is run.');
@@ -225,6 +234,9 @@ export const canSetVisibility = () => visReady;
 const PRIVATE_BUCKET = 'pagewright-private';
 const SIGN_SECONDS = 6 * 3600;
 const bucketFor = (visibility) => (visibility === 'private' ? PRIVATE_BUCKET : SUPABASE_BUCKET);
+// Private books and books for sale keep their files in the locked bucket.
+const isLocked = (pub) => pub.visibility === 'private' || pub.price != null;
+const bucketOf = (pub) => (isLocked(pub) ? PRIVATE_BUCKET : SUPABASE_BUCKET);
 
 /** Map of path -> signed URL in the private bucket (only the owner can sign). */
 async function signPaths(paths) {
@@ -237,10 +249,11 @@ async function signPaths(paths) {
 
 /** Fills cover and download links of private publications with signed links. */
 async function withPrivateUrls(pubs) {
-  const priv = pubs.filter((p) => p.visibility === 'private');
-  if (!priv.length || !session) return pubs;
+  // Covers of books for sale are signed for everyone; files the visitor may not open are left out.
+  const priv = pubs.filter((p) => (p.visibility === 'private' && session) || p.price != null);
+  if (!priv.length) return pubs;
   try {
-    const urls = await signPaths(priv.flatMap((p) => [p.coverPath, p.originalPath]));
+    const urls = await signPaths(priv.flatMap((p) => [p.coverPath, p.price == null || p.purchased || p.owner === session?.user.id ? p.originalPath : '']));
     priv.forEach((p) => {
       p.coverUrl = urls.get(p.coverPath) || '';
       const orig = urls.get(p.originalPath);
@@ -283,9 +296,13 @@ function normalize(row) {
     coverPath: row.cover_path || '',
     originalPath: row.original_path || '',
     // Private files are signed later by withPrivateUrls().
-    coverUrl: row.visibility === 'private' ? '' : publicUrl(row.cover_path),
+    price: row.price_cents ?? null,
+    currency: row.currency || 'usd',
+    previewPages: row.preview_pages ?? 3,
+    purchased: false,
+    coverUrl: row.visibility === 'private' || row.price_cents != null ? '' : publicUrl(row.cover_path),
     fileName,
-    downloadUrl: row.original_path && row.visibility !== 'private' ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
+    downloadUrl: row.original_path && row.visibility !== 'private' && row.price_cents == null ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
   };
 }
 
@@ -312,7 +329,8 @@ export async function listPubs({ q = '', category = '', owner = '', limit = 60 }
     return query;
   });
   if (error) throw error;
-  return data.map(normalize);
+  // Covers of books for sale sit in the locked bucket and are signed.
+  return withPrivateUrls(data.map(normalize));
 }
 
 export async function myPubs() {
@@ -333,7 +351,15 @@ export async function getPub(id) {
   await init();
   const { data, error } = await pubQuery((cols) => forPub(client.from('publications').select(cols).eq('id', id), id).maybeSingle());
   if (error) throw error;
-  return data ? (await withPrivateUrls([normalize(data)]))[0] : null;
+  if (!data) return null;
+  const pub = normalize(data);
+  if (pub.price != null) {
+    const mine = session?.user.id === pub.owner;
+    pub.purchased = !mine && await hasPurchased(pub.id);
+    // Downloads of a book for sale are for buyers and the publisher only.
+    if (!mine && !pub.purchased) { pub.allowDownload = false; pub.allowDownloadSetting = false; }
+  }
+  return (await withPrivateUrls([pub]))[0];
 }
 
 const PAGE_COLUMNS = 'idx, type, path, thumb_path, poster_path, width, height, duration_s';
@@ -355,13 +381,23 @@ export async function getPages(pub) {
   if (missingColumn(error, EMBED_RE)) { cols = cols.filter((c) => c !== EMBED_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (missingColumn(error, ORIGINAL_RE)) { cols = cols.filter((c) => c !== ORIGINAL_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (error) throw error;
-  // Private books: every file is signed in one request.
+  // A book for sale shows its preview pages, then a page asking to buy the rest.
+  let paywall = null;
+  if (pub.price != null && session?.user.id !== pub.owner && !pub.purchased) {
+    // Pages are counted by position: idx is a sort key (600000, 600001, ...), not a page number.
+    // At least one page stays behind the paywall, as in the database's own check.
+    const preview = Math.max(0, Math.min(pub.previewPages ?? 3, data.length - 1));
+    const first = data.find((p) => p.width && p.height);
+    paywall = { type: 'paywall', total: data.length, preview, price: pub.price, currency: pub.currency, width: first?.width, height: first?.height, src: '', thumb: '', poster: '', original: null, links: [] };
+    data = data.slice(0, preview);
+  }
+  // Private books and books for sale: every file is signed in one request.
   let url = publicUrl;
-  if (pub.visibility === 'private') {
+  if (isLocked(pub)) {
     const urls = await signPaths(data.flatMap((p) => [p.path, p.thumb_path, p.poster_path, p.original_path]));
     url = (path) => (path ? urls.get(path) || '' : '');
   }
-  return data.map((p) => {
+  const out = data.map((p) => {
     if (p.type === 'embed') {
       return { type: 'embed', embed: { provider: p.embed_provider, id: p.embed_id, url: p.embed_url }, src: '', thumb: '', poster: '', width: null, height: null, original: null };
     }
@@ -370,12 +406,14 @@ export async function getPages(pub) {
       type: p.type, src: url(p.path), thumb: url(p.thumb_path), poster: url(p.poster_path),
       width: p.width, height: p.height, duration: p.duration_s,
       links: p.type === 'image' && Array.isArray(p.links) ? p.links : [],
-      original: p.original_path ? {
+      original: p.original_path && url(p.original_path) ? {
         src: url(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
         width: p.original_width, height: p.original_height, isPdf,
       } : null,
     };
   });
+  if (paywall) out.push(paywall);
+  return out;
 }
 
 export async function updatePub(id, fields) {
@@ -401,17 +439,18 @@ export async function setVisibility(pub, visibility) {
   if (!['public', 'unlisted', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
   if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can change who can see this.');
   if (!visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update. See SETUP-SUPABASE.md.');
+  if (pub.price != null && visibility !== 'public') throw new Error('Publications for sale must be public. Make it free first under Dashboard, Sales.');
   const plan = (await getMyProfile())?.plan;
   if (visibility === 'unlisted' && !['starter', 'pro', 'team'].includes(plan)) throw new Error('Unlisted publications come with the Starter plan.');
   if (visibility === 'private' && !['pro', 'team'].includes(plan)) throw new Error('Private publications come with the Pro plan.');
   // Files move first, the row changes after. A book is never marked private while its files
   // are still public, and if the move stops halfway the row keeps its old value, so choosing
   // the same option again (even after a reload) finishes the move.
-  await moveFiles(pub.owner, pub.id, visibility);
+  await moveFiles(pub.owner, pub.id, visibility === 'private');
   const { data, error } = await pubQuery((cols) => client.from('publications').update({ visibility }).eq('id', pub.id).select(cols).single());
   if (error) {
     // Put the files back where the unchanged row expects them.
-    await moveFiles(pub.owner, pub.id, pub.visibility || 'public').catch((e) => console.warn('Could not move files back', e));
+    await moveFiles(pub.owner, pub.id, isLocked(pub)).catch((e) => console.warn('Could not move files back', e));
     if (/plan/i.test(error.message || '') && error.hint === 'pagewright_plan') throw new Error(error.message);
     throw error;
   }
@@ -422,12 +461,12 @@ export async function setVisibility(pub, visibility) {
 export async function repairFiles(pub) {
   await init();
   if (!visReady || !session || session.user.id !== pub.owner) return;
-  await moveFiles(pub.owner, pub.id, pub.visibility || 'public');
+  await moveFiles(pub.owner, pub.id, isLocked(pub));
 }
 
-/** Moves every file of a publication into the bucket its visibility needs. */
-async function moveFiles(owner, id, visibility) {
-  const to = bucketFor(visibility);
+/** Moves every file of a publication into the locked bucket (locked) or the public one. */
+async function moveFiles(owner, id, locked) {
+  const to = locked ? PRIVATE_BUCKET : SUPABASE_BUCKET;
   const from = to === PRIVATE_BUCKET ? SUPABASE_BUCKET : PRIVATE_BUCKET;
   const folder = `${owner}/${id}`;
   const src = client.storage.from(from);
@@ -538,11 +577,15 @@ async function removeFolder(folder, bucketName = SUPABASE_BUCKET) {
 export async function deletePub(pub) {
   await init();
   const folder = `${pub.owner}/${pub.id}`;
-  await removeFolder(folder, bucketFor(pub.visibility));
-  // Leftovers of an interrupted move can sit in the other bucket.
-  await removeFolder(folder, pub.visibility === 'private' ? SUPABASE_BUCKET : PRIVATE_BUCKET).catch(() => {});
+  // The row goes first: if it cannot be deleted (people bought it), the files stay untouched.
   const { error } = await client.from('publications').delete().eq('id', pub.id);
-  if (error) throw error;
+  if (error) {
+    if (error.code === '23503') throw new Error('People have bought this publication, so it cannot be deleted. You can make it free instead.');
+    throw error;
+  }
+  await removeFolder(folder, bucketOf(pub));
+  // Leftovers of an interrupted move can sit in the other bucket.
+  await removeFolder(folder, isLocked(pub) ? SUPABASE_BUCKET : PRIVATE_BUCKET).catch(() => {});
 }
 
 /** Adds one view per browser session per publication. Returns the new count or null. */
@@ -624,7 +667,7 @@ export async function getLinkPages(pub) {
   if (missingColumn(error, /links/)) throw new Error('Clickable links need the 0010_page_links.sql database update. See SETUP-SUPABASE.md.');
   if (error) throw error;
   let url = publicUrl;
-  if (pub.visibility === 'private') {
+  if (isLocked(pub)) {
     const urls = await signPaths(data.map((p) => p.path));
     url = (path) => (path ? urls.get(path) || '' : '');
   }
@@ -667,7 +710,7 @@ export async function getEditablePages(pub) {
   if (error) throw error;
   const thumbOf = (r) => r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '');
   let url = publicUrl;
-  if (pub.visibility === 'private') {
+  if (isLocked(pub)) {
     const urls = await signPaths(data.map(thumbOf));
     url = (path) => (path ? urls.get(path) || '' : '');
   }
@@ -695,7 +738,7 @@ export async function savePages(pub, items, onProgress) {
   await init();
   if (!session) throw new Error('Sign in to edit pages.');
   if (session.user.id !== pub.owner) throw new Error('Only the publisher can edit these pages.');
-  const bucketName = bucketFor(pub.visibility);
+  const bucketName = bucketOf(pub);
   const bucket = client.storage.from(bucketName);
   const folder = `${pub.owner}/${pub.id}`;
   const tag = Date.now().toString(36);
@@ -961,4 +1004,114 @@ export async function publish(meta, pages, cover, original, onProgress) {
     }
     throw err;
   }
+}
+
+// ------------------------------------------------------------------ sales (0011_sales.sql)
+const SALE_SETUP = 'Selling needs the 0011_sales.sql database update and the Stripe functions. See SETUP-SUPABASE.md.';
+// The site address the Stripe functions allow (a trailing index.html is dropped).
+const siteBase = () => `${location.origin}${location.pathname.replace(/index\.html$/, '')}`;
+
+/** Whether the signed-in reader has bought this publication (refunds do not count). */
+export async function hasPurchased(pubId) {
+  await init();
+  if (!session || !salesReady) return false;
+  const { data, error } = await client.from('purchases').select('id').eq('publication_id', pubId)
+    .eq('buyer', session.user.id).eq('status', 'paid').limit(1);
+  if (error) { if (missingTable(error)) salesReady = false; return false; }
+  return !!data?.length;
+}
+
+/** Calls one of the Stripe Edge Functions as the signed-in user. */
+async function callFunction(name, body) {
+  await init();
+  if (!session) throw new Error('Sign in first.');
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Could not reach the payment service. Check your connection.');
+  }
+  if (res.status === 404) throw new Error(SALE_SETUP);
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || 'The payment service had a problem. Try again.');
+  return out;
+}
+
+/** { connected, charges_enabled, details_submitted } for the signed-in publisher. */
+export const sellerStatus = () => callFunction('pw-connect', { action: 'status' });
+/** Opens Stripe's onboarding to connect (or finish connecting) a payout account. */
+export async function startOnboarding() {
+  const { url } = await callFunction('pw-connect', { action: 'onboard', site: siteBase() });
+  location.assign(url);
+}
+/** Opens the publisher's Stripe Express dashboard (payouts, balance). */
+export async function openStripeDashboard() {
+  const { url } = await callFunction('pw-connect', { action: 'dashboard', site: siteBase() });
+  window.open(url, '_blank', 'noopener');
+}
+/** Sends the reader to Stripe Checkout for a publication. Resolves { already } if it is theirs. */
+export async function startCheckout(pubId) {
+  const out = await callFunction('pw-checkout', { pub_id: pubId, site: siteBase() });
+  if (out.already) return { already: true };
+  location.assign(out.url);
+  return { redirecting: true };
+}
+
+/**
+ * Sets or clears the price of a publication. Going on sale moves its files to the locked bucket
+ * first; going free moves them back after the row changes, so a paid book is never public.
+ */
+export async function setPrice(pub, { price = null, currency = 'usd', previewPages = 3 } = {}) {
+  await init();
+  if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can set a price.');
+  if (!salesReady) throw new Error(SALE_SETUP);
+  if (price != null && pub.visibility !== 'public') throw new Error('Publications for sale must be public.');
+  const row = { price_cents: price, currency, preview_pages: previewPages };
+  const goingPaid = price != null && pub.price == null;
+  const goingFree = price == null && pub.price != null;
+  if (goingPaid) await moveFiles(pub.owner, pub.id, true);
+  const { data, error } = await pubQuery((cols) => client.from('publications').update(row).eq('id', pub.id).select(cols).single());
+  if (error) {
+    if (goingPaid) await moveFiles(pub.owner, pub.id, isLocked(pub)).catch((e) => console.warn('Could not move files back', e));
+    if (error.hint === 'pagewright_sale') throw new Error(error.message);
+    throw error;
+  }
+  if (goingFree && pub.visibility !== 'private') {
+    await moveFiles(pub.owner, pub.id, false).catch((e) => {
+      console.warn('Could not move files back to the public bucket', e);
+      throw new Error('The price is removed, but some files did not move. Open My publications, edit it and Save to finish the move.');
+    });
+  }
+  return (await withPrivateUrls([normalize(data)]))[0];
+}
+
+/** Sales of the signed-in publisher's books, newest first. */
+export async function listMySales(limit = 200) {
+  await init();
+  if (!session) return [];
+  const { data, error } = await client.from('purchases')
+    .select('id, publication_id, amount_cents, currency, fee_cents, status, created_at, publications!inner(title, owner)')
+    .eq('publications.owner', session.user.id).order('created_at', { ascending: false }).limit(limit);
+  if (error) { if (missingTable(error)) return null; throw error; }
+  return data.map((r) => ({ id: r.id, pubId: r.publication_id, title: r.publications?.title || '', amount: r.amount_cents, fee: r.fee_cents, currency: r.currency, status: r.status, date: r.created_at }));
+}
+
+/** Publications the signed-in reader has bought, newest first. */
+export async function listMyPurchases() {
+  await init();
+  if (!session) return [];
+  const { data, error } = await client.from('purchases').select('publication_id, created_at')
+    .eq('buyer', session.user.id).eq('status', 'paid').order('created_at', { ascending: false });
+  if (error) { if (missingTable(error)) return null; throw error; }
+  const ids = [...new Set(data.map((r) => r.publication_id))];
+  if (!ids.length) return [];
+  const { data: rows, error: e2 } = await pubQuery((cols) => client.from('publications').select(cols).in('id', ids));
+  if (e2) throw e2;
+  const pubs = rows.map((r) => Object.assign(normalize(r), { purchased: true }));
+  await withPrivateUrls(pubs);
+  return ids.map((id) => pubs.find((p) => p.id === id)).filter(Boolean);
 }
