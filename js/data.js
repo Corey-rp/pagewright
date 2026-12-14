@@ -115,8 +115,9 @@ export const { triggerDownload, getPdfSource, getThumbs } = store;
 export async function setVisibility(pub, visibility) {
   return (await cloud()).setVisibility(pub, visibility);
 }
-/** Unlisted and private publications are part of the Pro (and Team) plan. */
-export const hasPro = (user) => ['pro', 'team'].includes(user?.profile?.plan);
+/** Unlisted needs Starter or above; private needs Pro or Team (see 0007_plans.sql). */
+export const canUseVisibility = (user, visibility) => visibility === 'public'
+  || (visibility === 'unlisted' ? ['starter', 'pro', 'team'] : ['pro', 'team']).includes(user?.profile?.plan);
 
 /**
  * Publishes processed pages. Local mode stores them in IndexedDB; cloud mode uploads them.

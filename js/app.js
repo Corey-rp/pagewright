@@ -2,6 +2,8 @@
 // Routes: #/, #/explore, #/upload, #/doc/:id, #/read/:id[/page], #/embed/:id,
 //         #/signin, #/me, #/settings, #/u/:handle
 import * as views from './views.js';
+import * as dash from './dashboard.js';
+import * as content from './content.js';
 import { cloudMode, cloud } from './data.js';
 import { esc, toast, $ } from './ui.js';
 import { trackView } from './analytics.js';
@@ -15,6 +17,10 @@ const routes = [
   [/^#\/explore\/?$/, () => views.explore(main), 'explore'],
   [/^#\/upload\/?$/, () => views.upload(main), 'upload'],
   [/^#\/pricing\/?$/, () => views.pricing(main), 'pricing'],
+  [/^#\/features\/?$/, () => content.features(main), 'features'],
+  [/^#\/use-cases(?:\/([\w-]+))?\/?$/, (m) => content.useCases(main, m[1]), 'use-cases'],
+  [/^#\/resources(?:\/([\w-]+))?\/?$/, (m) => content.resources(main, m[1]), 'resources'],
+  [/^#\/help(?:\/([\w-]+))?\/?(?:#[\w-]+)?$/, (m) => content.help(main, m[1]), 'help'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
@@ -22,7 +28,12 @@ const routes = [
   [/^#\/signin\/new-password\/?$/, () => views.newPassword(main), 'signin'],
   [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
   [/^#\/signin\/?$/, () => views.signin(main), 'signin'],
-  [/^#\/me\/?$/, () => views.me(main), 'me'],
+  [/^#\/(?:me|dashboard)\/?$/, () => views.me(main), 'me'],
+  [/^#\/dashboard\/stats\/?$/, () => dash.stats(main), 'me'],
+  [/^#\/dashboard\/stats\/([\w-]+)\/?$/, (m) => dash.stats(main, m[1]), 'me'],
+  [/^#\/dashboard\/plan\/?$/, () => dash.plan(main), 'me'],
+  [/^#\/dashboard\/collections\/?$/, () => dash.collections(main), 'me'],
+  [/^#\/dashboard\/links\/([\w-]+)\/?$/, (m) => dash.links(main, m[1]), 'me'],
   [/^#\/settings\/?$/, () => views.settings(main), 'settings'],
   [/^#\/u\/([\w]+)\/?$/, (m) => views.profile(main, m[1]), ''],
 ];
@@ -88,10 +99,12 @@ function renderAccount(user) {
       <span aria-hidden="true">${esc(name.trim().charAt(0).toUpperCase())}</span><span class="vh">Account menu for ${esc(name)}</span>
     </button>
     <div class="account__menu" id="account-menu" hidden>
-      <p class="account__who"><strong>${esc(name)}</strong>${user.profile?.handle ? `<span>@${esc(user.profile.handle)}</span>` : ''}</p>
-      <a href="#/me">My publications</a>
+      <p class="account__who"><strong>${esc(name)}</strong>${user.profile?.handle ? `<span>@${esc(user.profile.handle)}</span>` : ''}<span class="plan-badge plan-badge--${views.planOf(user)}">${esc(views.planName(user))} plan</span></p>
+      <a href="#/dashboard">Dashboard</a>
+      <a href="#/dashboard/stats">Statistics</a>
       ${user.profile?.handle ? `<a href="#/u/${esc(user.profile.handle)}">Public profile</a>` : ''}
       <a href="#/settings">Profile settings</a>
+      <a href="#/pricing">Plans and pricing</a>
       <button type="button" data-signout>Sign out</button>
     </div>`;
 }

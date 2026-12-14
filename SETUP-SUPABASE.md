@@ -129,6 +129,17 @@ If you ever run 0001_init.sql again after 0006, run 0006 again too: 0001 makes e
 
 Files uploaded before this update were sent with a one-year browser cache. Making one of those books private locks the files, but copies already cached by readers' browsers or the CDN can last until that expires.
 
+## Updating an existing install: run 0007 to 0010
+
+Run each file once, in order, after 0006. Each is safe to run again and changes nothing outside the `pagewright` schema.
+
+- **0007_plans.sql**: adds the Starter plan. Plans are now `free`, `starter`, `pro` and `team`. Unlisted publications need Starter or above; private ones need Pro or Team.
+- **0008_stats.sql**: reader statistics. A new `reading_sessions` table records, for each visit to the reader, the pages shown, the time spent and whether it was an embed. Nothing personal is stored. Nobody can read the table directly: the reader writes through `record_reading()`, and publishers read totals for their own publications through `get_stats()`, limited by plan (Free: none; Starter: 30 days; Pro and Team: all time, every page, where readers stop). Private publications and the publisher's own visits are not recorded.
+- **0009_collections.sql**: collections, the shelves on a publisher's profile. Anyone can see collections; a collection only ever shows publications the visitor may see anyway. Free accounts can have up to 3.
+- **0010_page_links.sql**: clickable areas on image pages. A trigger checks every area: a box inside the page, and either a page number or a web address starting with `https://`, `http://` or `mailto:`. Adding or changing links needs Starter or above.
+
+Until each is run, the site keeps working: the matching dashboard page explains which update it needs.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.

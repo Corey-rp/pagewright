@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, hasPro,
+  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, canUseVisibility,
 } from './data.js';
 import { createSorter } from './sorter.js';
 import { openDownloadDialog } from './download.js';
@@ -10,6 +10,8 @@ import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
 import { trackEvent } from './analytics.js';
+import { dashShell } from './dashboard.js';
+import { openPromoDialog } from './promo.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
 import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
@@ -23,15 +25,17 @@ const VIS_CHOICES = [
   ['private', 'Private', 'Only you can see it, signed in. Share links and embeds stop working. Copies people already saved cannot be recalled.'],
 ];
 
-/** Public / Unlisted / Private radios. Unlisted and private are Pro: locked on other plans. */
+/** Public / Unlisted / Private radios. Unlisted needs Starter, private needs Pro. */
 function visibilityField(current, user) {
-  const pro = hasPro(user);
+  const needs = (v) => (v === 'unlisted' && !canUseVisibility(user, 'unlisted') ? 'Starter'
+    : v === 'private' && !canUseVisibility(user, 'private') ? 'Pro' : '');
+  const anyLocked = VIS_CHOICES.some(([v]) => needs(v));
   return `<fieldset class="field vis-choice"><legend>Who can see it</legend>
     ${VIS_CHOICES.map(([v, label, help]) => {
-      const locked = v !== 'public' && !pro;
-      return `<label class="radio${locked ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${label}${locked ? ' <span class="tag-pro">Pro</span>' : ''}<small>${help}</small></span></label>`;
+      const tag = needs(v);
+      return `<label class="radio${tag ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${tag ? 'disabled' : ''}><span>${label}${tag ? ` <span class="tag-pro">${tag}</span>` : ''}<small>${help}</small></span></label>`;
     }).join('')}
-    ${pro ? '' : '<p class="meta vis-choice__note">Unlisted and private publications are part of <a class="text-link" href="#/pricing">Pro</a>.</p>'}
+    ${anyLocked ? '<p class="meta vis-choice__note">Unlisted publications come with Starter, private ones with Pro. <a class="text-link" href="#/pricing">Compare plans</a>.</p>' : ''}
   </fieldset>`;
 }
 
@@ -61,7 +65,7 @@ export function takeReturn() {
 }
 
 /** Renders a sign-in prompt unless someone is signed in. Returns the user or null. */
-async function requireUser(main, { title, lede, returnTo }) {
+export async function requireUser(main, { title, lede, returnTo }) {
   if (!cloudMode) { needsCloud(main, title); return null; }
   const user = await getUser();
   if (user) return user;
@@ -158,74 +162,169 @@ export async function home(main) {
 
 // ------------------------------------------------------------------ pricing
 // Paid plans are a draft: nothing can take payments yet, so their buttons are disabled.
+// Plans. Prices are per month; yearly billing takes 10% off. Paid plans are not on sale yet.
+const YEARLY_OFF = 0.10;
 const PLANS = [
   {
-    id: 'free', name: 'Free', price: '$0', per: 'for good',
-    pitch: 'Everything Pagewright does today, for personal projects and trying it out.',
+    id: 'free', name: 'Free', monthly: 0,
+    pitch: 'Everything you need to publish and share, for personal projects and trying it out.',
     features: [
       'Publish as many books as you like',
       'PDFs, photos, video and link pages',
-      'Files up to 50 MB each',
-      'Share links and embed codes',
-      'Downloads as a PDF or the original file',
+      'Share links, embeds and QR codes',
       'Comments and pinned notes',
+      'Up to 3 collections on your profile',
     ],
   },
   {
-    id: 'pro', name: 'Pro', price: '$20', per: 'a month', note: 'or $216 a year, save 10%',
-    pitch: 'For creators who publish often and want the book to look like theirs.',
+    id: 'starter', name: 'Starter', monthly: 9,
+    pitch: 'For a small shop, club or newsletter that publishes every month.',
     lead: 'Everything in Free, plus:',
     features: [
-      'Files up to 500 MB each',
-      'Private and unlisted publications',
-      'Your own back cover, no Pagewright mark',
-      'Detailed reader stats: pages read, where readers stop',
+      'Unlisted publications',
+      'Clickable links and page jumps',
+      'Unlimited collections',
+      'Reader statistics for the last 30 days',
+      'Files up to 100 MB each',
     ],
   },
   {
-    id: 'team', name: 'Team', price: '$65', per: 'a month', note: 'or $702 a year, save 10%',
+    id: 'pro', name: 'Pro', monthly: 20, featured: true,
+    pitch: 'For creators who publish often and want the book to look like theirs.',
+    lead: 'Everything in Starter, plus:',
+    features: [
+      'Private publications',
+      'Full statistics: every page, where readers stop',
+      'Your own back cover, no Pagewright mark',
+      'Promo kit: share images for social posts',
+      'Files up to 500 MB each',
+    ],
+  },
+  {
+    id: 'team', name: 'Team', monthly: 65,
     pitch: 'For studios, shops and newsrooms of up to 5 people publishing under one name.',
     lead: 'Everything in Pro, plus:',
     features: [
-      'A shared library with editor and viewer roles',
+      '5 seats with editor and viewer roles',
+      'A shared library and team profile',
       'Your logo and colours in the reader',
-      'Publish under a team profile',
       'Priority email support',
     ],
   },
 ];
 
+// The comparison table: [label, free, starter, pro, team]. true = included, false = not, text = the amount.
+const COMPARE = [
+  ['Publishing', [
+    ['Publications', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
+    ['Largest file', '50 MB', '100 MB', '500 MB', '500 MB'],
+    ['PDF, photo, video and link pages', true, true, true, true],
+    ['Collections on your profile', '3', 'Unlimited', 'Unlimited', 'Unlimited'],
+    ['Clickable links and page jumps', false, true, true, true],
+  ]],
+  ['Sharing', [
+    ['Share links and embeds', true, true, true, true],
+    ['QR code for every book', true, true, true, true],
+    ['Promo kit for social posts', false, false, true, true],
+    ['Unlisted publications', false, true, true, true],
+    ['Private publications', false, false, true, true],
+  ]],
+  ['Statistics', [
+    ['Total views', true, true, true, true],
+    ['Views over time', false, '30 days', 'All time', 'All time'],
+    ['Reads for every page', false, false, true, true],
+    ['Where readers stop', false, false, true, true],
+  ]],
+  ['Branding', [
+    ['Your own back cover', false, false, true, true],
+    ['Your logo and colours in the reader', false, false, false, true],
+  ]],
+  ['Team and support', [
+    ['Seats', '1', '1', '1', '5'],
+    ['Editor and viewer roles', false, false, false, true],
+    ['Support', 'Help center', 'Email', 'Email', 'Priority email'],
+  ]],
+];
+
+const PLAN_NAMES = { free: 'Free', starter: 'Starter', pro: 'Pro', team: 'Team' };
+/** The signed-in user's plan id ('free' when unknown or signed out). */
+export const planOf = (user) => (PLAN_NAMES[user?.profile?.plan] ? user.profile.plan : 'free');
+export const planName = (user) => PLAN_NAMES[planOf(user)];
+
+const money = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+const round2 = (n) => Math.round(n * 100) / 100;
+
 const PRICING_FAQ = [
   ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
-  ['When can I get Pro or Team?', 'They are not available yet. Prices and features here may change before launch.'],
+  ['When can I get Starter, Pro or Team?', 'They are not on sale yet. Prices and features here may change before launch.'],
+  ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
   ['What is the difference between unlisted and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
-  ['What happens to my publications if I change plans?', 'They stay published. If you move back to Free, private books and large files you already have stay as they are, but new ones must fit the Free plan.'],
+  ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books and large files you already have stay as they are, but new ones must fit the new plan.'],
 ];
+
+let yearlyBilling = false;
 
 export async function pricing(main) {
   setTitle('Pricing');
   const user = cloudMode ? await getUser() : null;
+  const current = user ? planOf(user) : null;
   const freeCta = user
     ? '<a class="btn btn--primary" href="#/upload">Publish</a>'
     : `<a class="btn btn--primary" href="${cloudMode ? '#/signin/create' : '#/upload'}">${cloudMode ? 'Create account' : 'Publish'}</a>`;
-  const plan = (p) => `
-    <section class="plan plan--${p.id}" aria-labelledby="plan-${p.id}">
-      <h2 class="plan__name" id="plan-${p.id}">${p.name}</h2>
-      <p class="plan__price"><span class="plan__amount">${p.price}</span> <span class="plan__per">${p.per}</span></p>
-      <p class="plan__note">${p.note || '&nbsp;'}</p>
+  const cta = (p) => {
+    if (p.id === current) return '<button class="btn" type="button" disabled>Your plan</button>';
+    if (p.id === 'free') return current ? '<button class="btn" type="button" disabled>Included</button>' : freeCta;
+    return '<button class="btn" type="button" disabled>Coming soon</button>';
+  };
+  const price = (p) => {
+    if (!p.monthly) return { amount: '$0', per: 'for good', note: 'No card needed' };
+    if (!yearlyBilling) return { amount: money(p.monthly), per: 'a month', note: `or ${money(round2(p.monthly * 12 * (1 - YEARLY_OFF)))} a year, save 10%` };
+    const year = round2(p.monthly * 12 * (1 - YEARLY_OFF));
+    return { amount: money(round2(year / 12)), per: 'a month', note: `${money(year)} billed yearly` };
+  };
+  const plan = (p) => {
+    const pr = price(p);
+    return `
+    <section class="plan plan--${p.id}${p.featured ? ' plan--featured' : ''}" aria-labelledby="plan-${p.id}">
+      <h2 class="plan__name" id="plan-${p.id}">${p.name}${p.id === current ? ' <span class="plan__mine">Your plan</span>' : p.featured ? ' <span class="plan__flag">Most popular</span>' : ''}</h2>
+      <p class="plan__price"><span class="plan__amount">${pr.amount}</span> <span class="plan__per">${pr.per}</span></p>
+      <p class="plan__note">${pr.note}</p>
       <p class="plan__pitch">${p.pitch}</p>
-      <div class="plan__cta">${p.id === 'free' ? freeCta : '<button class="btn" type="button" disabled>Coming soon</button>'}</div>
+      <div class="plan__cta">${cta(p)}</div>
       ${p.lead ? `<p class="plan__lead">${p.lead}</p>` : ''}
       <ul class="plan__list">${p.features.map((f) => `<li>${f}</li>`).join('')}</ul>
     </section>`;
+  };
+  const cell = (v) => (v === true ? `<span class="cmp__yes" role="img" aria-label="Included"></span>`
+    : v === false ? '<span class="cmp__no" role="img" aria-label="Not included"></span>' : esc(v));
+  const compare = () => `
+    <table class="cmp">
+      <caption class="vh">Features of each plan</caption>
+      <thead><tr><th scope="col"><span class="vh">Feature</span></th>${PLANS.map((p) => {
+        const pr = price(p);
+        return `<th scope="col" class="${p.featured ? 'is-featured' : ''}${p.id === current ? ' is-mine' : ''}"><span class="cmp__plan">${p.name}</span><span class="cmp__price">${pr.amount}${p.monthly ? '<small>/mo</small>' : ''}</span></th>`;
+      }).join('')}</tr></thead>
+      ${COMPARE.map(([group, rows]) => `<tbody>
+        <tr class="cmp__group"><th scope="rowgroup" colspan="${PLANS.length + 1}">${group}</th></tr>
+        ${rows.map(([label, ...vals]) => `<tr><th scope="row">${label}</th>${vals.map((v, i) => `<td class="${PLANS[i].featured ? 'is-featured' : ''}">${cell(v)}</td>`).join('')}</tr>`).join('')}
+      </tbody>`).join('')}
+    </table>`;
   main.innerHTML = `
   <div class="wrap">
     <header class="page-head">
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
-      <p>Start on Free with everything Pagewright does today. Pro and Team add room and polish for people who publish a lot.</p>
+      <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics and room for bigger files.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
     </header>
-    <div class="plans">${PLANS.map(plan).join('')}</div>
+    <div class="billing">
+      <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
+    </div>
+    <div class="plans" data-plans>${PLANS.map(plan).join('')}</div>
+    <section class="section compare" aria-labelledby="compare-title">
+      <h2 class="compare__title" id="compare-title">Compare plans</h2>
+      <p class="compare__lede" data-compare-note>${yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.'}</p>
+      <div class="cmp-scroll" data-compare tabindex="0" role="region" aria-labelledby="compare-title">${compare()}</div>
+    </section>
     <section class="section pricing-faq" aria-labelledby="faq-title">
       <img class="pricing-faq__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" loading="lazy">
       <div>
@@ -234,7 +333,16 @@ export async function pricing(main) {
       </div>
     </section>
   </div>`;
-  $('.plan--free .btn', main)?.addEventListener('click', () => trackEvent('pricing-cta', { plan: 'free', signedIn: !!user }));
+  $('[data-yearly]', main).addEventListener('change', (e) => {
+    yearlyBilling = e.target.checked;
+    $('[data-plans]', main).innerHTML = PLANS.map(plan).join('');
+    $('[data-compare]', main).innerHTML = compare();
+    $('[data-compare-note]', main).textContent = yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.';
+    trackEvent('pricing-billing', { yearly: yearlyBilling });
+  });
+  main.addEventListener('click', (e) => {
+    if (e.target.closest('.plan--free .btn')) trackEvent('pricing-cta', { plan: 'free', signedIn: !!user });
+  });
 }
 
 // ------------------------------------------------------------------ explore
@@ -1117,17 +1225,16 @@ export async function newPassword(main) {
 // ------------------------------------------------------------------ my publications
 export async function me(main) {
   setTitle('My publications');
-  const user = await requireUser(main, { title: 'Sign in to see your publications.', lede: 'Your publications, with edit and delete, are here once you sign in.', returnTo: '#/me' });
+  const user = await requireUser(main, { title: 'Sign in to see your publications.', lede: 'Your publications, with edit and delete, are here once you sign in.', returnTo: '#/dashboard' });
   if (!user) return null;
-  main.innerHTML = `
-  <div class="wrap">
-    <header class="page-head">
-      <h1>My publications</h1>
+  const host = dashShell(main, 'publications', user);
+  host.innerHTML = `
+    <header class="dash__head">
+      <h1>Publications</h1>
       <p>Edit titles, descriptions and permissions, or delete what you no longer want public. <a href="#/u/${esc(user.profile?.handle || '')}">View your public profile</a>.</p>
       ${RANDOM_HANDLE_RE.test(user.profile?.handle || '') ? '<p class="username-prompt">Choose a username so people can find your profile. <a class="text-link" href="#/settings">Choose a username</a></p>' : ''}
     </header>
-    <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>
-  </div>`;
+    <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>`;
   const box = $('.mine', main);
   let pubs = [];
   try { pubs = await (await cloud()).myPubs(); } catch (err) { box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
@@ -1141,6 +1248,9 @@ export async function me(main) {
         <div class="mine__actions">
           <button class="btn btn--small" type="button" data-edit aria-expanded="false">Edit</button>
           ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
+          ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
+          <a class="btn btn--small" href="#/dashboard/stats/${esc(p.id)}">Statistics</a>
+          ${p.status !== 'draft' ? '<button class="btn btn--small" type="button" data-promo>Promo kit</button>' : ''}
           <button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>
         </div>
         <form class="form mine__form" hidden novalidate>
@@ -1174,6 +1284,8 @@ export async function me(main) {
       form.hidden = !open;
       editBtn.setAttribute('aria-expanded', String(open));
       if (open) $('input[name="title"]', form).focus(); else editBtn.focus();
+    } else if (e.target.closest('[data-promo]')) {
+      openPromoDialog(p, { allowed: ['pro', 'team'].includes(planOf(user)) });
     } else if (e.target.closest('[data-del]')) {
       if (!window.confirm(`Delete "${p.title}" for everyone? This cannot be undone.`)) return;
       try {
@@ -1241,11 +1353,42 @@ export async function profile(main, handle) {
         ${user?.id === prof.id ? '<p><a class="text-link" href="#/settings">Edit profile</a></p>' : ''}
       </div>
     </header>
-    <div class="grid" aria-live="polite"></div>
+    <div class="shelf-tabs" role="tablist" aria-label="Collections" hidden></div>
+    <p class="shelf-desc" hidden></p>
+    <div class="grid" aria-live="polite" id="shelf-grid"></div>
   </div>`;
-  const pubs = await c.listPubs({ owner: prof.id, limit: 200 }).catch(() => []);
-  $('.grid', main).innerHTML = pubs.length ? pubs.map((p) => cardHtml(p)).join('')
-    : '<div class="empty"><h2>Nothing published yet.</h2></div>';
+  const [pubs, cols] = await Promise.all([
+    c.listPubs({ owner: prof.id, limit: 200 }).catch(() => []),
+    c.listCollections(prof.id).catch(() => null),
+  ]);
+  const byId = new Map(pubs.map((p) => [p.id, p]));
+  // Only collections with something this visitor can see.
+  const shelves = (cols || []).map((col) => ({ ...col, pubs: col.items.map((id) => byId.get(id)).filter(Boolean) })).filter((col) => col.pubs.length);
+  const grid = $('.grid', main);
+  const desc = $('.shelf-desc', main);
+  const show = (key) => {
+    const col = shelves.find((x) => x.id === key);
+    const list = col ? col.pubs : pubs;
+    grid.innerHTML = list.length ? list.map((p) => cardHtml(p)).join('') : '<div class="empty"><h2>Nothing published yet.</h2></div>';
+    desc.textContent = col?.description || '';
+    desc.hidden = !col?.description;
+    $$('.shelf-tab', main).forEach((t) => t.setAttribute('aria-selected', String(t.dataset.key === (col ? key : 'all'))));
+  };
+  if (shelves.length) {
+    const tabs = $('.shelf-tabs', main);
+    tabs.hidden = false;
+    tabs.innerHTML = [['all', `All publications <span>${pubs.length}</span>`], ...shelves.map((x) => [x.id, `${esc(x.title)} <span>${x.pubs.length}</span>`])]
+      .map(([key, label]) => `<button class="shelf-tab" type="button" role="tab" aria-controls="shelf-grid" data-key="${esc(key)}" aria-selected="false">${label}</button>`).join('');
+    tabs.addEventListener('click', (e) => { const t = e.target.closest('.shelf-tab'); if (t) show(t.dataset.key); });
+    tabs.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      const all = $$('.shelf-tab', tabs);
+      const i = all.indexOf(document.activeElement);
+      const next = all[(i + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length];
+      next.focus(); show(next.dataset.key);
+    });
+  }
+  show('all');
   return null;
 }
 
@@ -1264,6 +1407,19 @@ export async function settings(main) {
       <h1>Profile</h1>
       <p>Shown on your publications and at <a href="#/u/${esc(prof.handle)}">your profile page</a>. Signed in as ${esc(user.email)}.</p>
     </header>
+    <section class="plan-box" aria-labelledby="plan-box-h">
+      <div>
+        <p class="kicker" id="plan-box-h">Your plan</p>
+        <p class="plan-box__name"><span class="plan-badge plan-badge--${planOf({ profile: prof })}">${esc(planName({ profile: prof }))}</span></p>
+        <p class="meta">${{
+          free: 'Publish and share as much as you like. Unlisted and private publications, statistics and bigger files come with paid plans.',
+          starter: 'Unlisted publications, clickable links, 30 days of statistics and files up to 100 MB.',
+          pro: 'Private and unlisted publications, full statistics, your own back cover and files up to 500 MB.',
+          team: 'Everything in Pro for up to 5 people publishing under one name.',
+        }[planOf({ profile: prof })]}</p>
+      </div>
+      <a class="btn" href="#/pricing">Compare plans</a>
+    </section>
     <form class="form settings" novalidate>
       <div class="field"><label for="dn">Display name</label><input id="dn" name="display_name" type="text" maxlength="80" value="${esc(prof.display_name)}"></div>
       <div class="field"><label for="handle">Username</label><input id="handle" name="handle" type="text" maxlength="30" pattern="[a-z0-9_]{3,30}" value="${esc(prof.handle)}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="handle-hint handle-status handle-link">

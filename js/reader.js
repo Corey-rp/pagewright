@@ -20,6 +20,8 @@ import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
 import { Pins } from './pins.js';
 import { trackEvent } from './analytics.js';
+import { ReadTracker } from './readstats.js';
+import { PageLinks } from './pagelinks.js';
 import { PROVIDERS, embedFrom, embedLabel, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -82,6 +84,8 @@ export class Reader {
   async init() {
     if (this.pub.source === 'cloud') this.user = await getUser().catch(() => null);
     if (this.destroyed) return;
+    this.reads = new ReadTracker(this.pub, { embed: this.embed, isOwner: !!this.user && this.user.id === this.pub.owner });
+    if (this.destroyed) return;
     this.renderShell();
     this.bindUi();
     try {
@@ -118,6 +122,7 @@ export class Reader {
       this.els.slider.max = String(this.n);
       this.els.slider.disabled = false;
       this.buildPages();
+      this.links = new PageLinks(this);
       this.setMode(this.mode, true);
       this.status(null);
       if (this.pub.source === 'cloud' && !this.embed && this.media) {
@@ -146,6 +151,7 @@ export class Reader {
     this.vEls?.forEach((_, i) => this.unloadV(i));
     this.releaseDeep();
     this.pins?.destroy();
+    this.reads?.destroy();
     try { this.flip?.destroy(); } catch { /* already detached */ }
     if (this.ownThumbUrls) this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
     this.pageEls?.forEach((_, i) => this.releaseVideo(i));
@@ -573,6 +579,7 @@ export class Reader {
     if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${Math.min(a + 1, this.n)}`);
     if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
     this.pins?.onPage();
+    if (!back) this.reads?.seen(a + 1, b !== null ? b + 1 : null);
     // Only a reader who turned pages to get there counts, not a link straight to the last page.
     const opened = this.pageViews === undefined;
     this.pageViews = (this.pageViews || 0) + 1;
@@ -1043,6 +1050,7 @@ export class Reader {
       this.applyTransform();
     }
     this.pins?.onMode();
+    this.links?.render();
     if (!initial) b.focus({ preventScroll: true });
   }
 

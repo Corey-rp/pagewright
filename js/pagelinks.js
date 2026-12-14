@@ -1,0 +1,58 @@
+// Clickable areas on image pages (0010_page_links.sql). Each area is a box measured on the page
+// image (x, y, w, h from 0 to 1), like pinned comments, so it stays in place at any size, zoom or
+// reading mode. An area opens a web address in a new tab or turns to another page.
+import { esc } from './ui.js';
+
+// Presses on a link must not reach page-flip, or a click would also turn the page.
+const STOP = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'dblclick'];
+const pct = (v) => `${(Math.min(1, Math.max(0, Number(v) || 0)) * 100).toFixed(3)}%`;
+const SAFE_URL = /^(https?:\/\/|mailto:)/i;
+
+export const linkLabel = (a) => (a.page ? `Go to page ${a.page}` : String(a.url || '').replace(/^mailto:/i, 'Email ').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''));
+
+export class PageLinks {
+  constructor(reader) {
+    this.r = reader;
+  }
+
+  get any() { return !!this.r.media?.some((m) => m.links?.length); }
+
+  /** Draws the link layers for both reading modes. Safe to call again after a mode change. */
+  render() {
+    if (!this.any) return;
+    for (const vertical of [false, true]) {
+      const els = vertical ? this.r.vEls : this.r.pageEls;
+      if (!els) continue;
+      els.forEach((pageEl, i) => {
+        const m = this.r.media[i];
+        if (m?.type !== 'image' || !m.links?.length) return;
+        const host = vertical ? pageEl : pageEl.firstElementChild;
+        if (!host || host.querySelector(':scope > .link-layer')) return;
+        const L = document.createElement('div');
+        L.className = 'link-layer';
+        // Same letterboxing as the pin layer: the image sits inside a page of the book's shape.
+        const ma = m.width && m.height ? m.width / m.height : this.r.aspect;
+        const ha = vertical ? ma : this.r.aspect;
+        let w = 100; let h = 100;
+        if (ma > ha) h = (ha / ma) * 100; else w = (ma / ha) * 100;
+        Object.assign(L.style, { width: `${w}%`, height: `${h}%`, left: `${(100 - w) / 2}%`, top: `${(100 - h) / 2}%` });
+        L.innerHTML = m.links.map((a, k) => {
+          const style = `left:${pct(a.x)};top:${pct(a.y)};width:${pct(a.w)};height:${pct(a.h)}`;
+          const label = esc(linkLabel(a));
+          if (a.page) return `<button class="page-link" type="button" data-goto="${Number(a.page)}" style="${style}" aria-label="${label}" title="${label}"></button>`;
+          if (!SAFE_URL.test(a.url || '')) return '';
+          return `<a class="page-link" href="${esc(a.url)}" target="_blank" rel="noopener nofollow ugc" data-k="${k}" style="${style}" aria-label="${label} (opens in a new tab)" title="${label}"></a>`;
+        }).join('');
+        for (const t of STOP) L.addEventListener(t, (e) => { if (e.target.closest('.page-link')) e.stopPropagation(); }, { passive: true });
+        L.addEventListener('click', (e) => {
+          const link = e.target.closest('.page-link');
+          if (!link) return;
+          e.stopPropagation();
+          if (link.dataset.goto) { e.preventDefault(); this.r.goTo(Math.min(this.r.n, Math.max(1, Number(link.dataset.goto))) - 1, true); }
+        });
+        host.append(L);
+        pageEl.setAttribute('role', 'group');
+      });
+    }
+  }
+}

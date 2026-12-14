@@ -1,0 +1,582 @@
+// The publisher dashboard: a sidebar shell, statistics and the plan page.
+// Publications (views.me) and Collections render inside the same shell.
+import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
+import { cloud } from './data.js';
+import { requireUser, planOf, planName } from './views.js';
+
+const NAV = [
+  ['publications', 'Publications', '#/dashboard'],
+  ['stats', 'Statistics', '#/dashboard/stats'],
+  ['collections', 'Collections', '#/dashboard/collections'],
+  ['plan', 'Plan', '#/dashboard/plan'],
+];
+
+/** Draws the dashboard frame and returns the element to render the section into. */
+export function dashShell(main, active, user) {
+  main.innerHTML = `
+  <div class="wrap dash">
+    <nav class="dash__nav" aria-label="Dashboard">
+      <p class="dash__who"><strong>${esc(user.profile?.display_name || user.profile?.handle || 'You')}</strong>
+        <span class="plan-badge plan-badge--${planOf(user)}">${esc(planName(user))}</span></p>
+      <ul>${NAV.map(([id, label, href]) => `<li><a href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a></li>`).join('')}</ul>
+      <ul class="dash__more">
+        <li><a href="#/upload">Publish something new</a></li>
+        ${user.profile?.handle ? `<li><a href="#/u/${esc(user.profile.handle)}">Public profile</a></li>` : ''}
+        <li><a href="#/settings">Profile settings</a></li>
+      </ul>
+    </nav>
+    <div class="dash__main" data-dash></div>
+  </div>`;
+  return $('[data-dash]', main);
+}
+
+// ------------------------------------------------------------------ charts
+const fmt = (n) => Number(n || 0).toLocaleString();
+const fmtTime = (s) => {
+  s = Math.round(Number(s) || 0);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+};
+
+/**
+ * A single-series bar chart (one hue, the site red). Bars sit on the baseline with rounded
+ * tops and a 2px gap; each bar has a hover/focus tooltip, and a table view follows the chart.
+ * data: [{ label, tip, value }]
+ */
+function barChart(data, { title, unit = 'readers', axisLabel = '' }) {
+  if (!data.length) return `<p class="notice">No readers in this period yet.</p>`;
+  const W = 720; const H = 200; const padL = 36; const padB = 24; const padT = 8;
+  const max = Math.max(1, ...data.map((d) => d.value));
+  const step = niceStep(max);
+  const top = Math.ceil(max / step) * step;
+  const plotW = W - padL; const plotH = H - padB - padT;
+  const bw = plotW / data.length;
+  const gap = Math.min(2, bw * 0.3);
+  const y = (v) => padT + plotH - (v / top) * plotH;
+  const grid = [];
+  for (let v = 0; v <= top; v += step) {
+    grid.push(`<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="chart__grid${v === 0 ? ' chart__base' : ''}"/>
+      <text x="${padL - 8}" y="${y(v) + 4}" class="chart__tick" text-anchor="end">${fmt(v)}</text>`);
+  }
+  const every = Math.max(1, Math.ceil(data.length / 8));
+  const bars = data.map((d, i) => {
+    const x = padL + i * bw + gap / 2;
+    const w = Math.max(1, bw - gap);
+    const h = Math.max(d.value ? 2 : 0, (d.value / top) * plotH);
+    const r = Math.min(4, w / 2, h);
+    const yTop = padT + plotH - h;
+    // Rounded top corners only, flat on the baseline.
+    const path = h ? `M${x},${padT + plotH} V${yTop + r} Q${x},${yTop} ${x + r},${yTop} H${x + w - r} Q${x + w},${yTop} ${x + w},${yTop + r} V${padT + plotH} Z` : '';
+    const tip = `${d.tip}: ${fmt(d.value)} ${d.value === 1 ? unit.replace(/s$/, '') : unit}`;
+    return `<g class="chart__bar" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}" role="img">
+      <rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${plotH}" class="chart__hit"/>
+      ${path ? `<path d="${path}" class="chart__mark"/>` : ''}
+      ${(i % every === 0 && data.length - 1 - i >= every / 2) || i === data.length - 1 ? `<text x="${x + w / 2}" y="${H - 6}" class="chart__tick" text-anchor="middle">${esc(d.label)}</text>` : ''}
+    </g>`;
+  }).join('');
+  return `<figure class="chart">
+    <figcaption class="vh">${esc(title)}</figcaption>
+    <div class="chart__plot">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="chart__svg" aria-label="${esc(title)}">${grid.join('')}${bars}</svg>
+      <div class="chart__tip" role="status" hidden></div>
+    </div>
+    ${axisLabel ? `<p class="chart__axis">${esc(axisLabel)}</p>` : ''}
+    <details class="chart__table"><summary>Show as a table</summary>
+      <table><thead><tr><th scope="col">${esc(axisLabel || 'Item')}</th><th scope="col">${esc(unit[0].toUpperCase() + unit.slice(1))}</th></tr></thead>
+      <tbody>${data.map((d) => `<tr><td>${esc(d.tip)}</td><td>${fmt(d.value)}</td></tr>`).join('')}</tbody></table>
+    </details>
+  </figure>`;
+}
+
+function niceStep(max) {
+  const raw = max / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw || 1));
+  const n = raw / mag;
+  return Math.max(1, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag);
+}
+
+/** Hover and keyboard focus show the bar's tooltip, placed above the bar. */
+function bindTips(root) {
+  const show = (g) => {
+    const plot = g.closest('.chart__plot');
+    const tip = $('.chart__tip', plot);
+    const hit = $('.chart__hit', g).getBoundingClientRect();
+    const box = plot.getBoundingClientRect();
+    tip.textContent = g.dataset.tip;
+    tip.hidden = false;
+    const left = Math.min(Math.max(hit.left - box.left + hit.width / 2, 60), box.width - 60);
+    tip.style.left = `${left}px`;
+    g.classList.add('is-active');
+  };
+  const hide = (g) => {
+    g.classList.remove('is-active');
+    const tip = $('.chart__tip', g.closest('.chart__plot'));
+    if (tip) tip.hidden = true;
+  };
+  root.addEventListener('pointerover', (e) => { const g = e.target.closest('.chart__bar'); if (g) show(g); });
+  root.addEventListener('pointerout', (e) => { const g = e.target.closest('.chart__bar'); if (g) hide(g); });
+  root.addEventListener('focusin', (e) => { const g = e.target.closest('.chart__bar'); if (g) show(g); });
+  root.addEventListener('focusout', (e) => { const g = e.target.closest('.chart__bar'); if (g) hide(g); });
+}
+
+/** Every day in the range, with 0 for days without readers. */
+function fillDays(byDay, since, days) {
+  const map = new Map(byDay.map((d) => [d.day, d.readers]));
+  const out = [];
+  const start = new Date(`${since}T00:00:00Z`);
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start.getTime() + i * 86400000);
+    const key = d.toISOString().slice(0, 10);
+    out.push({
+      label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }),
+      tip: d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }),
+      value: Number(map.get(key) || 0),
+    });
+  }
+  return out;
+}
+
+/** Long ranges are grouped by week so the bars stay readable. */
+function byWeek(days) {
+  if (days.length <= 92) return days;
+  const out = [];
+  for (let i = 0; i < days.length; i += 7) {
+    const chunk = days.slice(i, i + 7);
+    out.push({ label: chunk[0].label, tip: `Week of ${chunk[0].tip}`, value: chunk.reduce((s, d) => s + d.value, 0) });
+  }
+  return out;
+}
+
+const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months'], [3650, 'All time']];
+let statsRange = 30;
+
+// ------------------------------------------------------------------ statistics
+export async function stats(main, pubId = null) {
+  setTitle('Statistics');
+  const user = await requireUser(main, { title: 'Sign in to see your statistics.', lede: 'How many people read your publications, and how far they get.', returnTo: '#/dashboard/stats' });
+  if (!user) return null;
+  const host = dashShell(main, 'stats', user);
+  const c = await cloud();
+  const plan = planOf(user);
+  const maxDays = plan === 'free' ? 0 : plan === 'starter' ? 30 : 3650;
+  const range = Math.min(statsRange, Math.max(maxDays, 7));
+  host.innerHTML = '<p class="notice">Loading statistics</p>';
+
+  let pubs = [];
+  let data = null;
+  try {
+    [pubs, data] = await Promise.all([c.myPubs(), maxDays ? c.getStats(pubId, range) : Promise.resolve(null)]);
+  } catch (err) {
+    host.innerHTML = `<header class="dash__head"><h1>Statistics</h1></header><p class="notice">${esc(err.message)}</p>`;
+    return null;
+  }
+  const pub = pubId ? pubs.find((p) => p.id === pubId) : null;
+  if (pubId && !pub) { host.innerHTML = '<p class="notice">That publication is not in your account.</p>'; return null; }
+  const title = pub ? pub.title : 'Statistics';
+  setTitle(pub ? `${pub.title}: statistics` : 'Statistics');
+  const totalViews = (pub ? [pub] : pubs).reduce((s, p) => s + (Number(p.views) || 0), 0);
+  const tiles = [
+    ['Views, all time', fmt(totalViews)],
+    ...(data ? [
+      ['Readers', fmt(data.readers)],
+      ['Pages read per reader', data.avg_pages ? String(data.avg_pages) : '-'],
+      ['Time per reader', data.avg_seconds ? fmtTime(data.avg_seconds) : '-'],
+    ] : []),
+  ];
+  const rangeBar = maxDays ? `<div class="range" role="group" aria-label="Period">
+    ${RANGES.map(([d, label]) => {
+      const locked = d > maxDays;
+      return `<button type="button" class="range__btn" data-range="${d}" aria-pressed="${d === range}" ${locked ? 'disabled' : ''}>${label}${locked ? ' <span class="tag-pro">Pro</span>' : ''}</button>`;
+    }).join('')}
+  </div>` : '';
+  const upsell = (what, need) => `<div class="upsell"><p><strong>${what}</strong> come with ${need}.</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>`;
+
+  const days = data ? byWeek(fillDays(data.by_day || [], data.since, data.days)) : [];
+  const titleOf = new Map(pubs.map((p) => [p.id, p]));
+  host.innerHTML = `
+    <header class="dash__head">
+      ${pub ? '<p class="kicker"><a href="#/dashboard/stats">All publications</a></p>' : ''}
+      <h1>${esc(title)}</h1>
+      <p>${data ? `Readers are visits to the reader that turned to at least one page. Your own visits are not counted.` : 'Your publications are counted as people read them.'}</p>
+    </header>
+    ${rangeBar}
+    <dl class="tiles">${tiles.map(([k, v]) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${data ? `
+      <section class="dash__section" aria-labelledby="h-days">
+        <h2 id="h-days">Readers ${days.length !== data.days ? 'per week' : 'per day'}</h2>
+        ${barChart(days, { title: 'Readers over time', axisLabel: days.length !== data.days ? 'Week' : 'Day' })}
+      </section>` : upsell('Readers over time, pages read and where readers stop', 'Starter and Pro')}
+    ${pub && data ? (data.full ? `
+      <section class="dash__section" aria-labelledby="h-pages">
+        <h2 id="h-pages">Readers on each page</h2>
+        <p class="meta">How many readers saw each page. A drop shows where people skip or leave.</p>
+        ${barChart(Array.from({ length: pub.pages || 0 }, (_, i) => ({ label: String(i + 1), tip: `Page ${i + 1}`, value: Number((data.by_page || []).find((r) => r.page === i + 1)?.readers || 0) })), { title: 'Readers on each page', axisLabel: 'Page' })}
+      </section>
+      <section class="dash__section" aria-labelledby="h-stops">
+        <h2 id="h-stops">Where readers stop</h2>
+        <p class="meta">The furthest page each reader reached.</p>
+        ${barChart(Array.from({ length: pub.pages || 0 }, (_, i) => ({ label: String(i + 1), tip: `Stopped at page ${i + 1}`, value: Number((data.stops || []).find((r) => r.page === i + 1)?.readers || 0) })), { title: 'Where readers stop', axisLabel: 'Page' })}
+      </section>` : upsell('Readers on each page and where readers stop', 'Pro')) : ''}
+    ${!pub ? `
+      <section class="dash__section" aria-labelledby="h-pubs">
+        <h2 id="h-pubs">By publication</h2>
+        ${pubs.length ? `<div class="cmp-scroll"><table class="dash-table">
+          <thead><tr><th scope="col">Publication</th><th scope="col">Views, all time</th>${data ? '<th scope="col">Readers</th><th scope="col">Pages per reader</th>' : ''}</tr></thead>
+          <tbody>${[...pubs].sort((x, y) => {
+            const rx = data ? Number((data.by_pub || []).find((r) => r.id === x.id)?.readers || 0) : 0;
+            const ry = data ? Number((data.by_pub || []).find((r) => r.id === y.id)?.readers || 0) : 0;
+            return ry - rx || (Number(y.views) || 0) - (Number(x.views) || 0);
+          }).map((p) => {
+            const r = data ? (data.by_pub || []).find((x) => x.id === p.id) : null;
+            return `<tr><th scope="row"><a href="#/dashboard/stats/${esc(p.id)}">${esc(titleOf.get(p.id)?.title || 'Untitled')}</a></th><td>${fmt(p.views)}</td>${data ? `<td>${fmt(r?.readers)}</td><td>${r?.avg_pages ?? '-'}</td>` : ''}</tr>`;
+          }).join('')}</tbody></table></div>` : '<p class="notice">Nothing published yet. <a href="#/upload">Publish your first one</a>.</p>'}
+      </section>` : ''}
+    ${data ? `<p class="meta dash__foot">Counted from ${esc(formatDate(data.since))}. Days follow UTC.</p>` : ''}`;
+  bindTips(host);
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-range]');
+    if (!b || b.disabled) return;
+    statsRange = Number(b.dataset.range);
+    stats(main, pubId);
+  });
+  return null;
+}
+
+// ------------------------------------------------------------------ plan
+export async function plan(main) {
+  setTitle('Your plan');
+  const user = await requireUser(main, { title: 'Sign in to see your plan.', lede: 'Your plan decides who can see your books, your statistics and file sizes.', returnTo: '#/dashboard/plan' });
+  if (!user) return null;
+  const host = dashShell(main, 'plan', user);
+  const id = planOf(user);
+  const rows = [
+    ['Largest file', { free: '50 MB', starter: '100 MB', pro: '500 MB', team: '500 MB' }[id]],
+    ['Unlisted publications', id === 'free' ? 'Not included' : 'Included'],
+    ['Private publications', ['pro', 'team'].includes(id) ? 'Included' : 'Not included'],
+    ['Statistics', { free: 'Total views', starter: 'Last 30 days', pro: 'All time, every page', team: 'All time, every page' }[id]],
+    ['Collections', id === 'free' ? 'Up to 3' : 'Unlimited'],
+    ['Clickable links on pages', id === 'free' ? 'Not included' : 'Included'],
+  ];
+  host.innerHTML = `
+    <header class="dash__head"><h1>Your plan</h1><p>What your account includes today.</p></header>
+    <section class="plan-box">
+      <div>
+        <p class="kicker">Current plan</p>
+        <p class="plan-box__name"><span class="plan-badge plan-badge--${id}">${esc(planName(user))}</span></p>
+        <p class="meta">${id === 'free' ? 'Paid plans are not on sale yet. When they are, you will be able to upgrade here.' : 'Billing is not set up yet, so there is nothing to pay or change here for now.'}</p>
+      </div>
+      <a class="btn" href="#/pricing">Compare plans</a>
+    </section>
+    <dl class="plan-facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  return null;
+}
+
+// ------------------------------------------------------------------ collections
+export async function collections(main) {
+  setTitle('Collections');
+  const user = await requireUser(main, { title: 'Sign in to manage your collections.', lede: 'Group your publications into shelves on your profile.', returnTo: '#/dashboard/collections' });
+  if (!user) return null;
+  const host = dashShell(main, 'collections', user);
+  const c = await cloud();
+  host.innerHTML = '<p class="notice">Loading collections</p>';
+  let list; let pubs;
+  try {
+    [list, pubs] = await Promise.all([c.listCollections(user.id), c.myPubs()]);
+  } catch (err) { host.innerHTML = `<p class="notice">Could not load collections. ${esc(err.message)}</p>`; return null; }
+  if (list === null) {
+    host.innerHTML = '<header class="dash__head"><h1>Collections</h1></header><p class="notice">Collections need the 0009_collections.sql database update. See SETUP-SUPABASE.md.</p>';
+    return null;
+  }
+  const byId = new Map(pubs.map((p) => [p.id, p]));
+  const limit = planOf(user) === 'free' ? 3 : Infinity;
+  let open = null; // id of the collection whose publications are being chosen
+  let draft = []; // its publication ids while choosing
+
+  const visLabel = (p) => (p.visibility && p.visibility !== 'public' ? ` <span class="badge badge--small">${p.visibility === 'private' ? 'Private' : 'Unlisted'}</span>` : '');
+  const chooser = (col) => {
+    const rest = pubs.filter((p) => !draft.includes(p.id));
+    return `<div class="chooser">
+      <h3 class="chooser__h">In this collection</h3>
+      ${draft.length ? `<ol class="chooser__list">${draft.map((id, i) => {
+        const p = byId.get(id);
+        return `<li><span class="chooser__title">${esc(p?.title || 'Removed publication')}${p ? visLabel(p) : ''}</span>
+          <span class="chooser__btns">
+            <button class="btn btn--small" type="button" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(p?.title || '')} up">Up</button>
+            <button class="btn btn--small" type="button" data-down="${i}" ${i === draft.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(p?.title || '')} down">Down</button>
+            <button class="btn btn--small" type="button" data-remove="${esc(id)}">Remove</button>
+          </span></li>`;
+      }).join('')}</ol>` : '<p class="meta">Nothing yet. Add publications from the list below.</p>'}
+      <h3 class="chooser__h">Add publications</h3>
+      ${rest.length ? `<ul class="chooser__list">${rest.map((p) => `<li><span class="chooser__title">${esc(p.title)}${visLabel(p)}</span>
+        <span class="chooser__btns"><button class="btn btn--small" type="button" data-add="${esc(p.id)}">Add</button></span></li>`).join('')}</ul>`
+        : '<p class="meta">All your publications are in this collection.</p>'}
+      <p class="meta">Unlisted and private publications only show in a collection for you.</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="mine__actions"><button class="btn btn--primary btn--small" type="button" data-save-items="${esc(col.id)}">Save collection</button><button class="btn btn--small" type="button" data-close>Cancel</button></div>
+    </div>`;
+  };
+  const card = (col) => {
+    const shown = col.items.map((id) => byId.get(id)).filter(Boolean);
+    return `<li class="coll" data-id="${esc(col.id)}">
+      <div class="coll__covers" aria-hidden="true">${shown.slice(0, 4).map((p) => (p.coverUrl ? `<img src="${esc(p.coverUrl)}" alt="" loading="lazy">` : '<span></span>')).join('') || '<span class="coll__empty"></span>'}</div>
+      <div class="coll__body">
+        <h2>${esc(col.title)}</h2>
+        ${col.description ? `<p>${esc(col.description)}</p>` : ''}
+        <p class="meta">${shown.length} ${shown.length === 1 ? 'publication' : 'publications'}</p>
+        <div class="mine__actions">
+          <button class="btn btn--small" type="button" data-choose aria-expanded="${open === col.id}">Choose publications</button>
+          <button class="btn btn--small" type="button" data-rename aria-expanded="false">Rename</button>
+          <button class="btn btn--small btn--danger" type="button" data-delete-coll>Delete</button>
+        </div>
+        <form class="form coll__rename" hidden novalidate>
+          <div class="field"><label for="ct-${esc(col.id)}">Name</label><input id="ct-${esc(col.id)}" name="title" maxlength="80" required value="${esc(col.title)}"></div>
+          <div class="field"><label for="cd-${esc(col.id)}">Description</label><textarea id="cd-${esc(col.id)}" name="description" maxlength="400">${esc(col.description)}</textarea></div>
+          <p class="form-error" role="alert" hidden></p>
+          <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Save</button><button class="btn btn--small" type="button" data-cancel-rename>Cancel</button></div>
+        </form>
+        ${open === col.id ? chooser(col) : ''}
+      </div>
+    </li>`;
+  };
+  const draw = () => {
+    const full = list.length >= limit;
+    host.innerHTML = `
+      <header class="dash__head"><h1>Collections</h1>
+        <p>Group publications into shelves. Collections appear on <a href="#/u/${esc(user.profile?.handle || '')}">your profile</a>, in the order you set.${limit !== Infinity ? ` Free accounts can have up to ${limit}.` : ''}</p></header>
+      <form class="form coll-new" novalidate ${full ? 'hidden' : ''}>
+        <div class="row">
+          <div class="field"><label for="cn-title">New collection</label><input id="cn-title" name="title" maxlength="80" placeholder="For example: Spring issues" required></div>
+          <div class="field"><label for="cn-desc">Description <span class="meta">(optional)</span></label><input id="cn-desc" name="description" maxlength="400"></div>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <div><button class="btn btn--primary btn--small" type="submit">Create collection</button></div>
+      </form>
+      ${full ? `<div class="upsell"><p><strong>You have ${limit} collections,</strong> the most on Free. Starter and above have no limit.</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>` : ''}
+      ${list.length ? `<ul class="coll-list">${list.map(card).join('')}</ul>` : '<p class="notice">No collections yet.</p>'}`;
+  };
+  draw();
+
+  host.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const err = $('.form-error', form);
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    const description = String(fd.get('description') || '').trim();
+    if (!title) { err.textContent = 'Give the collection a name.'; err.hidden = false; return; }
+    try {
+      if (form.classList.contains('coll-new')) {
+        list.push(await c.createCollection({ title, description }));
+        toast('Collection created');
+      } else {
+        const col = list.find((x) => x.id === form.closest('.coll').dataset.id);
+        await c.updateCollection(col.id, { title, description });
+        Object.assign(col, { title, description });
+        toast('Saved');
+      }
+      draw();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+  });
+
+  host.addEventListener('click', async (e) => {
+    const li = e.target.closest('.coll');
+    const col = li && list.find((x) => x.id === li.dataset.id);
+    const t = e.target;
+    if (!col) return;
+    if (t.closest('[data-rename]')) {
+      const f = $('.coll__rename', li); f.hidden = !f.hidden;
+      t.closest('[data-rename]').setAttribute('aria-expanded', String(!f.hidden));
+      if (!f.hidden) $('input', f).focus();
+    } else if (t.closest('[data-cancel-rename]')) {
+      $('.coll__rename', li).hidden = true;
+    } else if (t.closest('[data-choose]')) {
+      open = open === col.id ? null : col.id;
+      draft = [...col.items].filter((id) => byId.has(id));
+      draw();
+    } else if (t.closest('[data-close]')) {
+      open = null; draw();
+    } else if (t.closest('[data-add]')) {
+      draft.push(t.closest('[data-add]').dataset.add); draw();
+    } else if (t.closest('[data-remove]')) {
+      draft = draft.filter((id) => id !== t.closest('[data-remove]').dataset.remove); draw();
+    } else if (t.closest('[data-up]') || t.closest('[data-down]')) {
+      const up = t.closest('[data-up]');
+      const i = Number((up || t.closest('[data-down]')).dataset[up ? 'up' : 'down']);
+      const j = up ? i - 1 : i + 1;
+      [draft[i], draft[j]] = [draft[j], draft[i]];
+      draw();
+      $(`.coll[data-id="${CSS.escape(col.id)}"] [data-${up ? 'up' : 'down'}="${j}"]`, host)?.focus();
+    } else if (t.closest('[data-save-items]')) {
+      const err = $('.chooser .form-error', li);
+      try {
+        await c.setCollectionItems(col.id, draft);
+        col.items = [...draft];
+        open = null;
+        draw();
+        toast('Collection saved');
+      } catch (ex) { err.textContent = `Could not save. ${ex.message}`; err.hidden = false; }
+    } else if (t.closest('[data-delete-coll]')) {
+      if (!window.confirm(`Delete the collection "${col.title}"? The publications in it are not deleted.`)) return;
+      try {
+        await c.deleteCollection(col.id);
+        list = list.filter((x) => x !== col);
+        draw();
+        toast('Collection deleted');
+      } catch (ex) { toast(`Could not delete: ${ex.message}`); }
+    }
+  });
+  return null;
+}
+
+// ------------------------------------------------------------------ link editor
+/** Draw boxes on image pages that open a web address or turn to another page. */
+export async function links(main, pubId) {
+  setTitle('Clickable links');
+  const user = await requireUser(main, { title: 'Sign in to add links.', lede: 'Make areas of your pages open a website or jump to another page.', returnTo: `#/dashboard/links/${pubId}` });
+  if (!user) return null;
+  const host = dashShell(main, 'publications', user);
+  const c = await cloud();
+  host.innerHTML = '<p class="notice">Loading pages</p>';
+  const pub = await c.getPub(pubId).catch(() => null);
+  if (!pub || pub.owner !== user.id) { host.innerHTML = '<p class="notice">That publication is not in your account.</p>'; return null; }
+  setTitle(`Links: ${pub.title}`);
+  const allowed = planOf(user) !== 'free';
+  let pages;
+  try { pages = await c.getLinkPages(pub); } catch (err) {
+    host.innerHTML = `<header class="dash__head"><h1>Clickable links</h1></header><p class="notice">${esc(err.message)}</p>`;
+    return null;
+  }
+  const images = pages.filter((p) => p.type === 'image');
+  if (!images.length) {
+    host.innerHTML = '<header class="dash__head"><h1>Clickable links</h1></header><p class="notice">Links can go on photo and PDF pages. This publication has none.</p>';
+    return null;
+  }
+  let cur = images[0];
+  let draft = null; // { x, y, w, h } of the box being placed
+  let dirty = false;
+  const n = pages.length;
+
+  const label = (a) => (a.page ? `Page ${a.page}` : a.url);
+  const draw = () => {
+    host.innerHTML = `
+      <header class="dash__head">
+        <p class="kicker"><a href="#/dashboard">Publications</a></p>
+        <h1>Clickable links</h1>
+        <p>${esc(pub.title)}. Drag a box over part of a page, then choose where it goes. Readers see a light tint on linked areas.</p>
+      </header>
+      ${allowed ? '' : '<div class="upsell"><p><strong>Clickable links</strong> come with Starter and above. You can look around, but saving is off.</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>'}
+      <div class="linked">
+        <ol class="linked__pages" aria-label="Pages">${images.map((p) => `<li><button type="button" data-pick="${p.page}" aria-current="${p === cur}" aria-label="Page ${p.page}${p.links.length ? `, ${p.links.length} link${p.links.length === 1 ? '' : 's'}` : ''}">
+          <img src="${esc(p.src)}" alt="" loading="lazy"><span>${p.page}${p.links.length ? ` <b>${p.links.length}</b>` : ''}</span></button></li>`).join('')}</ol>
+        <div class="linked__main">
+          <div class="linked__canvas" data-canvas>
+            <img src="${esc(cur.src)}" alt="Page ${cur.page}" draggable="false">
+            ${cur.links.map((a, i) => `<span class="linked__box" style="left:${a.x * 100}%;top:${a.y * 100}%;width:${a.w * 100}%;height:${a.h * 100}%"><span>${i + 1}</span></span>`).join('')}
+            ${draft ? `<span class="linked__box linked__box--draft" style="left:${draft.x * 100}%;top:${draft.y * 100}%;width:${draft.w * 100}%;height:${draft.h * 100}%"></span>` : ''}
+          </div>
+          ${draft ? `<form class="form linked__form" novalidate>
+            <fieldset class="field"><legend>Where should this box go?</legend>
+              <label class="radio"><input type="radio" name="kind" value="url" checked><span>A web address</span></label>
+              <label class="radio"><input type="radio" name="kind" value="page"><span>Another page in this publication</span></label>
+            </fieldset>
+            <div class="field" data-for="url"><label for="ln-url">Web address</label><input id="ln-url" name="url" type="url" maxlength="500" placeholder="https://example.com/shop" autocomplete="off"></div>
+            <div class="field" data-for="page" hidden><label for="ln-page">Page number</label><input id="ln-page" name="page" type="number" min="1" max="${n}" inputmode="numeric"></div>
+            <p class="form-error" role="alert" hidden></p>
+            <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Add link</button><button class="btn btn--small" type="button" data-cancel-draft>Cancel</button></div>
+          </form>` : ''}
+          <h2 class="linked__h">Links on page ${cur.page}</h2>
+          ${cur.links.length ? `<ol class="linked__list">${cur.links.map((a, i) => `<li><span><b>${i + 1}</b> ${esc(label(a))}</span><button class="btn btn--small" type="button" data-del-link="${i}">Remove</button></li>`).join('')}</ol>` : '<p class="meta">No links on this page yet.</p>'}
+          <div class="mine__actions linked__save"><button class="btn btn--primary" type="button" data-save ${dirty && allowed ? '' : 'disabled'}>Save page ${cur.page}</button>${dirty ? '<span class="meta">Unsaved changes</span>' : ''}</div>
+        </div>
+      </div>`;
+    $('#ln-url', host)?.focus();
+  };
+  draw();
+
+  // Drawing a box: positions are measured on the page image, from 0 to 1.
+  let start = null;
+  const point = (e) => {
+    const r = $('[data-canvas] img', host).getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
+  host.addEventListener('pointerdown', (e) => {
+    const canvas = e.target.closest('[data-canvas]');
+    if (!canvas || e.button !== 0) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    start = point(e);
+    draft = { x: start.x, y: start.y, w: 0, h: 0 };
+  });
+  host.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const p = point(e);
+    draft = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+    let box = $('.linked__box--draft', host);
+    if (!box) { box = document.createElement('span'); box.className = 'linked__box linked__box--draft'; $('[data-canvas]', host).append(box); }
+    Object.assign(box.style, { left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` });
+  });
+  host.addEventListener('pointerup', () => {
+    if (!start) return;
+    start = null;
+    if (!draft || draft.w < 0.02 || draft.h < 0.02) { draft = null; draw(); return; }
+    draft = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Math.round(v * 10000) / 10000]));
+    draw();
+  });
+  host.addEventListener('change', (e) => {
+    if (e.target.name !== 'kind') return;
+    $$('[data-for]', host).forEach((f) => { f.hidden = f.dataset.for !== e.target.value; });
+    $(`[data-for="${e.target.value}"] input`, host)?.focus();
+  });
+  host.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const err = $('.form-error', e.target);
+    const fail = (m) => { err.textContent = m; err.hidden = false; };
+    if (cur.links.length >= 30) return fail('A page can have up to 30 links.');
+    let target;
+    if (fd.get('kind') === 'page') {
+      const pg = Number(fd.get('page'));
+      if (!Number.isInteger(pg) || pg < 1 || pg > n) return fail(`Choose a page from 1 to ${n}.`);
+      target = { page: pg };
+    } else {
+      let url = String(fd.get('url') || '').trim();
+      if (/^[\w.-]+@[\w.-]+\.\w+$/.test(url)) url = `mailto:${url}`;
+      else if (url && !/^[a-z]+:/i.test(url)) url = `https://${url}`;
+      if (!/^(https?:\/\/[^\s<>"]+\.[^\s<>"]+|mailto:[^\s<>"]+)$/i.test(url) || url.length > 500) return fail('Enter a web address such as https://example.com, or an email address.');
+      target = { url };
+    }
+    cur.links.push({ ...draft, ...target });
+    draft = null;
+    dirty = true;
+    draw();
+  });
+  host.addEventListener('click', async (e) => {
+    const t = e.target;
+    if (t.closest('[data-pick]')) {
+      if (dirty && !window.confirm('Leave this page without saving its links?')) return;
+      if (dirty) { cur.links = cur.saved ? [...cur.saved] : cur.links; }
+      cur = images.find((p) => p.page === Number(t.closest('[data-pick]').dataset.pick));
+      cur.saved = cur.saved || [...cur.links];
+      draft = null; dirty = false;
+      draw();
+    } else if (t.closest('[data-cancel-draft]')) {
+      draft = null; draw();
+    } else if (t.closest('[data-del-link]')) {
+      cur.links.splice(Number(t.closest('[data-del-link]').dataset.delLink), 1);
+      dirty = true; draw();
+    } else if (t.closest('[data-save]')) {
+      const b = t.closest('[data-save]');
+      b.disabled = true;
+      try {
+        await c.updatePageLinks(cur.id, cur.links);
+        cur.saved = [...cur.links];
+        dirty = false;
+        draw();
+        toast(`Links on page ${cur.page} saved`);
+      } catch (ex) { toast(`Could not save. ${ex.message}`); b.disabled = false; }
+    }
+  });
+  images.forEach((p) => { p.saved = [...p.links]; });
+  return null;
+}

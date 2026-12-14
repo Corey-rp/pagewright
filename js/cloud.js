@@ -348,8 +348,9 @@ const missingColumn = (e, re) => !!e && re.test(e.message || '') && (e.code === 
 export async function getPages(pub) {
   await init();
   const run = (cols) => forPub(client.from('pages').select(cols).eq('publication_id', pub.id), pub.id).order('idx');
-  let cols = [PAGE_COLUMNS, ORIGINAL_COLUMNS, EMBED_COLUMNS];
+  let cols = [PAGE_COLUMNS, ORIGINAL_COLUMNS, EMBED_COLUMNS, 'links'];
   let { data, error } = await run(cols.join(', '));
+  if (missingColumn(error, /links/)) { cols = cols.filter((c) => c !== 'links'); ({ data, error } = await run(cols.join(', '))); }
   // Older databases: drop the columns of migrations that have not been run.
   if (missingColumn(error, EMBED_RE)) { cols = cols.filter((c) => c !== EMBED_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
   if (missingColumn(error, ORIGINAL_RE)) { cols = cols.filter((c) => c !== ORIGINAL_COLUMNS); ({ data, error } = await run(cols.join(', '))); }
@@ -368,6 +369,7 @@ export async function getPages(pub) {
     return {
       type: p.type, src: url(p.path), thumb: url(p.thumb_path), poster: url(p.poster_path),
       width: p.width, height: p.height, duration: p.duration_s,
+      links: p.type === 'image' && Array.isArray(p.links) ? p.links : [],
       original: p.original_path ? {
         src: url(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
         width: p.original_width, height: p.original_height, isPdf,
@@ -399,9 +401,9 @@ export async function setVisibility(pub, visibility) {
   if (!['public', 'unlisted', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
   if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can change who can see this.');
   if (!visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update. See SETUP-SUPABASE.md.');
-  if (visibility !== 'public' && !['pro', 'team'].includes((await getMyProfile())?.plan)) {
-    throw new Error('Unlisted and private publications are part of the Pro plan.');
-  }
+  const plan = (await getMyProfile())?.plan;
+  if (visibility === 'unlisted' && !['starter', 'pro', 'team'].includes(plan)) throw new Error('Unlisted publications come with the Starter plan.');
+  if (visibility === 'private' && !['pro', 'team'].includes(plan)) throw new Error('Private publications come with the Pro plan.');
   // Files move first, the row changes after. A book is never marked private while its files
   // are still public, and if the move stops halfway the row keeps its old value, so choosing
   // the same option again (even after a reload) finishes the move.
@@ -410,7 +412,7 @@ export async function setVisibility(pub, visibility) {
   if (error) {
     // Put the files back where the unchanged row expects them.
     await moveFiles(pub.owner, pub.id, pub.visibility || 'public').catch((e) => console.warn('Could not move files back', e));
-    if (/pro plan/i.test(error.message || '')) throw new Error('Unlisted and private publications are part of the Pro plan.');
+    if (/plan/i.test(error.message || '') && error.hint === 'pagewright_plan') throw new Error(error.message);
     throw error;
   }
   return (await withPrivateUrls([normalize(data)]))[0];
@@ -544,6 +546,110 @@ export async function deletePub(pub) {
 }
 
 /** Adds one view per browser session per publication. Returns the new count or null. */
+/**
+ * Sends a reading session (0008_stats.sql). Uses fetch with keepalive so it also works while
+ * the page is closing. Fails quietly when the database has not had 0008 yet.
+ */
+let statsReady = true;
+export async function recordReading(body) {
+  if (!statsReady) return;
+  await init();
+  const token = session?.access_token || SUPABASE_ANON_KEY;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_reading`, {
+    method: 'POST',
+    keepalive: true,
+    headers: {
+      apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json', 'Content-Profile': SUPABASE_SCHEMA,
+    },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  if (res?.status === 404) statsReady = false;
+}
+
+// ------------------------------------------------------------------ collections (0009)
+const COLLECTION_COLS = 'id, owner, title, description, position, created_at, collection_items(publication_id, position)';
+const collectionsMissing = (error) => error && (error.code === '42P01' || error.code === 'PGRST205' || /collections/.test(error.message || '') && /not find|does not exist/.test(error.message || ''));
+
+/** A publisher's collections, each with its publication ids in order (only ones you may see). */
+export async function listCollections(owner) {
+  await init();
+  const { data, error } = await client.from('collections').select(COLLECTION_COLS)
+    .eq('owner', owner).order('position').order('created_at');
+  if (collectionsMissing(error)) return null; // 0009 not run yet
+  if (error) throw error;
+  return data.map((c) => ({
+    id: c.id, owner: c.owner, title: c.title, description: c.description || '',
+    items: (c.collection_items || []).sort((a, b) => a.position - b.position).map((i) => i.publication_id),
+  }));
+}
+
+const planError = (error) => (error?.hint === 'pagewright_plan' ? new Error(error.message) : error);
+
+export async function createCollection({ title, description = '' }) {
+  await init();
+  const { data, error } = await client.from('collections')
+    .insert({ title, description, position: Date.now() % 2147483647 }).select(COLLECTION_COLS).single();
+  if (collectionsMissing(error)) throw new Error('Collections need the 0009_collections.sql database update. See SETUP-SUPABASE.md.');
+  if (error) throw planError(error);
+  return { id: data.id, owner: data.owner, title: data.title, description: data.description || '', items: [] };
+}
+
+export async function updateCollection(id, { title, description }) {
+  await init();
+  const { error } = await client.from('collections').update({ title, description }).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteCollection(id) {
+  await init();
+  const { error } = await client.from('collections').delete().eq('id', id);
+  if (error) throw error;
+}
+
+/** Makes the collection hold exactly these publications, in this order. */
+export async function setCollectionItems(id, pubIds) {
+  await init();
+  // One database call, so a failure never leaves the collection half saved.
+  const { error } = await client.rpc('set_collection_items', { cid: id, pub_ids: [...new Set(pubIds)] });
+  if (error) throw error;
+}
+
+// ------------------------------------------------------------------ page links (0010)
+/** Image pages of a publication with their link areas, for the link editor (owner only). */
+export async function getLinkPages(pub) {
+  await init();
+  const { data, error } = await client.from('pages').select('id, idx, type, path, width, height, links')
+    .eq('publication_id', pub.id).order('idx');
+  if (missingColumn(error, /links/)) throw new Error('Clickable links need the 0010_page_links.sql database update. See SETUP-SUPABASE.md.');
+  if (error) throw error;
+  let url = publicUrl;
+  if (pub.visibility === 'private') {
+    const urls = await signPaths(data.map((p) => p.path));
+    url = (path) => (path ? urls.get(path) || '' : '');
+  }
+  return data.map((p, i) => ({ id: p.id, page: i + 1, type: p.type, src: p.type === 'image' ? url(p.path) : '', width: p.width, height: p.height, links: Array.isArray(p.links) ? p.links : [] }));
+}
+
+export async function updatePageLinks(rowId, links) {
+  await init();
+  const { error } = await client.from('pages').update({ links }).eq('id', rowId);
+  if (error) throw planError(error);
+}
+
+/** Statistics for the signed-in publisher: all publications, or one (pubId). */
+export async function getStats(pubId = null, days = 30) {
+  await init();
+  const { data, error } = await client.rpc('get_stats', { pub_id: pubId, days });
+  if (error) {
+    if (error.code === 'PGRST202' || /get_stats/.test(error.message || '')) {
+      throw new Error('Statistics need the 0008_stats.sql database update. See SETUP-SUPABASE.md.');
+    }
+    throw error;
+  }
+  return data;
+}
+
 export async function addView(id) {
   const key = `pw:viewed:${id}`;
   try { if (sessionStorage.getItem(key)) return null; sessionStorage.setItem(key, '1'); } catch { /* storage blocked */ }
@@ -647,7 +753,7 @@ export async function savePages(pub, items, onProgress) {
 
   // 2. Replace the page rows.
   onProgress?.({ overall: 0.85, text: 'Saving the page order' });
-  const pick = (r) => Object.fromEntries([...cols].map((c) => [c, r[c] ?? null]));
+  const pick = (r) => Object.fromEntries([...cols].map((c) => [c, r[c] ?? (c === 'links' ? [] : null)]));
   const rows = items.map((p, i) => {
     if (p.existing) return pick({ ...p.existing.row, idx: i });
     const o = p.orig;
@@ -799,7 +905,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
       ...(visibility !== 'public' ? { visibility } : {}),
     });
     if (insErr) {
-      if (/pro plan/i.test(insErr.message || '')) throw new Error('Unlisted and private publications are part of the Pro plan.');
+      if (insErr.hint === 'pagewright_plan') throw new Error(insErr.message);
       throw insErr;
     }
     created = true;
