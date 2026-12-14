@@ -10,8 +10,8 @@
 // supabase/migrations/0001_init.sql decides what it can do. Never put a service_role or
 // secret key in this file.
 
-export const SUPABASE_URL = 'https://uiizhptirvkfetqqdpfu.supabase.co';
-export const SUPABASE_ANON_KEY = 'sb_publishable_ix065WHZc31Z7cocdz1mYw_zSFJyTTa';
+export const SUPABASE_URL = 'https://lylnqnxtxrsxdeoezpji.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_bbX4kIuumpKW0OC87unH3Q_7uV1jTqN';
 
 // Upload limits in cloud mode, in MB per file.
 // PLAN_FILE_MB is what each plan is meant to allow. SERVER_MAX_FILE_MB is what the storage buckets
