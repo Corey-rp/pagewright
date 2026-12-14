@@ -1,10 +1,12 @@
-// Page-view counting with GoatCounter (cookieless). The site routes on the URL hash and the
-// reader rewrites the hash on every page turn, so automatic counting is off: the router reports
-// one view per screen, with page numbers and comment links stripped from the path.
-const ENDPOINT = 'https://pagewright.goatcounter.com/count';
-const SCRIPT = 'https://gc.zgo.at/count.js';
+// Page views and events with a self-hosted Umami (cookieless). The site routes on the URL hash
+// and the reader rewrites the hash on every page turn, so automatic page views are off: the
+// router reports one view per screen, with page numbers and comment links stripped from the path.
+const SCRIPT = 'https://umami-chi-bay.vercel.app/script.js';
+const WEBSITE_ID = '4c3973f6-68d3-426b-82c7-8e4e5edee16e';
+const LIVE_HOST = 'corey-rp.github.io'; // nothing is sent from localhost or other copies
 
-let pending = null;
+const queue = [];
+let lastPath = null;
 
 /** '#/read/abc/12/c/xyz' -> '/pagewright/read/abc'. */
 export function screenPath(hash) {
@@ -14,26 +16,30 @@ export function screenPath(hash) {
   return `/pagewright${route || '/'}`;
 }
 
-let lastPath = null;
-
-export function trackView(hash) {
-  const data = { path: screenPath(hash), title: document.title };
-  // The router re-renders the same screen after sign-in changes: count it once.
-  if (data.path === lastPath) return;
-  lastPath = data.path;
-  const gc = window.goatcounter;
-  if (gc?.count) gc.count(data);
-  else pending = data; // script still loading: send the latest screen once it is ready
+function send(fn) {
+  if (window.umami?.track) fn(window.umami);
+  else queue.push(fn); // script still loading
 }
 
-// GoatCounter skips localhost and other local addresses by itself.
+export function trackView(hash) {
+  const url = screenPath(hash);
+  // The router re-renders the same screen after sign-in changes: count it once.
+  if (url === lastPath) return;
+  lastPath = url;
+  const title = document.title;
+  send((u) => u.track((props) => ({ ...props, url, title })));
+}
+
+/** A named event, e.g. trackEvent('download', { kind: 'pdf' }). */
+export function trackEvent(name, data) {
+  send((u) => u.track(name, data));
+}
+
 const s = document.createElement('script');
-s.async = true;
+s.defer = true;
 s.src = SCRIPT;
-s.dataset.goatcounter = ENDPOINT;
-s.dataset.goatcounterSettings = JSON.stringify({ no_onload: true });
-s.onload = () => {
-  if (pending && window.goatcounter?.count) window.goatcounter.count(pending);
-  pending = null;
-};
+s.dataset.websiteId = WEBSITE_ID;
+s.dataset.autoPageview = 'false';
+s.dataset.domains = LIVE_HOST;
+s.onload = () => { while (queue.length) queue.shift()(window.umami); };
 document.head.append(s);

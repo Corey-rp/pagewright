@@ -1,6 +1,7 @@
 // Share panel: copy link, embed snippet, social intents. Used inline on the publication
 // page and inside a dialog in the reader.
 import { esc, icon, siteBase, copyText, toast, $ } from './ui.js';
+import { trackEvent } from './analytics.js';
 
 export function shareLinks(pub) {
   const base = siteBase();
@@ -63,6 +64,7 @@ export function bindShare(root) {
 
 /** Opens a modal share dialog (used by the reader). Returns the dialog element. */
 export function openShareDialog(pub, container = document.body) {
+  trackEvent('share-open', { book: pub.id });
   const dlg = document.createElement('dialog');
   dlg.className = 'sheet';
   dlg.setAttribute('aria-labelledby', 'share-dlg-title');

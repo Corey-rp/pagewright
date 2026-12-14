@@ -12,6 +12,7 @@ import { esc, icon, siteBase, toast, $ } from './ui.js';
 import { getPages, getPdfSource, canDownloadBook, canDownloadOriginal, triggerDownload } from './data.js';
 import { embedFrom, providerName } from './embeds.js';
 import { embedThumb } from './media.js';
+import { trackEvent } from './analytics.js';
 
 const PDFLIB_SRC = new URL('../vendor/pdf-lib/pdf-lib.min.js', import.meta.url).href;
 const DEFAULT_H = 842; // points (A4 height) when no page has a native PDF size
@@ -345,7 +346,7 @@ export function openDownloadDialog(pub, container = document.body, user = null) 
     if (e.target.closest('[data-close]') || e.target === dlg) { dlg.close(); return; }
     if (e.target.closest('[data-cancel]')) { if (ctrl) ctrl.abort(); else dlg.close(); return; }
     if (e.target.closest('[data-original]')) {
-      try { await triggerDownload(pub); dlg.close(); } catch (ex) { toast(ex.message); }
+      try { await triggerDownload(pub); trackEvent('download', { book: pub.id, kind: 'original' }); dlg.close(); } catch (ex) { toast(ex.message); }
       return;
     }
     if (e.target.closest('[data-build]')) {
@@ -357,6 +358,7 @@ export function openDownloadDialog(pub, container = document.body, user = null) 
       try {
         const bytes = await buildBookPdf(pub, layout, { signal, onProgress: progress });
         saveBytes(bytes, `${slugify(pub.title)}-${layout}.pdf`);
+        trackEvent('download', { book: pub.id, kind: `pdf-${layout}` });
         toast('PDF ready');
         setBusy(false);
         dlg.close();

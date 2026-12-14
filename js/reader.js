@@ -19,6 +19,7 @@ import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from
 import { openDownloadDialog } from './download.js';
 import { formatDuration } from './media.js';
 import { Pins } from './pins.js';
+import { trackEvent } from './analytics.js';
 import { PROVIDERS, embedFrom, embedLabel, glyph, allowFor, SANDBOX, autoLoad, setAutoLoad } from './embeds.js';
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
@@ -572,6 +573,13 @@ export class Reader {
     if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${Math.min(a + 1, this.n)}`);
     if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
     this.pins?.onPage();
+    // Only a reader who turned pages to get there counts, not a link straight to the last page.
+    const opened = this.pageViews === undefined;
+    this.pageViews = (this.pageViews || 0) + 1;
+    if (atEnd && !opened && !this.reachedEnd && this.n > 1) {
+      this.reachedEnd = true;
+      trackEvent('read-to-end', { book: this.pub.id, embed: !!this.embed });
+    }
     this.schedule();
   }
 

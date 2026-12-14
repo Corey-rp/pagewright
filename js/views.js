@@ -9,6 +9,7 @@ import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
+import { trackEvent } from './analytics.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
 import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
@@ -212,6 +213,7 @@ export async function pricing(main) {
       </div>
     </section>
   </div>`;
+  $('.plan--free .btn', main)?.addEventListener('click', () => trackEvent('pricing-cta', { plan: 'free', signedIn: !!user }));
 }
 
 // ------------------------------------------------------------------ explore
