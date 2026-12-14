@@ -21,9 +21,24 @@
       <a class="wordmark" href="#/" aria-label="Pagewright home">Pagewright</a>
       <nav class="site-nav" aria-label="Main">
         <a href="#/explore" data-nav="explore">Explore</a>
-        <a href="#/features" data-nav="features" class="nav-wide">Features</a>
+        <div class="nav-drop nav-wide">
+          <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-product" data-nav="features" data-nav-group="features use-cases resources">Product<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="nav-drop__panel" id="drop-product">
+            <a href="#/features"><b>Features</b><span>Everything Pagewright can do</span></a>
+            <a href="#/use-cases"><b>Use cases</b><span>Magazines, catalogues, menus and more</span></a>
+            <a href="#/resources"><b>Guides</b><span>Step-by-step how-tos</span></a>
+          </div>
+        </div>
         <a href="#/pricing" data-nav="pricing">Pricing</a>
-        <a href="#/help" data-nav="help" class="nav-wide">Help</a>
+        <div class="nav-drop nav-wide">
+          <button class="nav-drop__btn" type="button" aria-expanded="false" aria-controls="drop-help" data-nav="help">Help<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="nav-drop__panel" id="drop-help">
+            <a href="#/help"><b>Help center</b><span>Search every answer</span></a>
+            <a href="#/help/topic/start"><b>Getting started</b><span>Your first account and book</span></a>
+            <a href="#/help/topic/sharing"><b>Sharing and embedding</b><span>Links, embeds and QR codes</span></a>
+            <a href="#/help/topic/trouble"><b>Troubleshooting</b><span>When something will not load</span></a>
+          </div>
+        </div>
         <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish</a>
         <div class="account" id="account"></div>
       </nav>

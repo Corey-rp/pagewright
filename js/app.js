@@ -20,7 +20,7 @@ const routes = [
   [/^#\/features\/?$/, () => content.features(main), 'features'],
   [/^#\/use-cases(?:\/([\w-]+))?\/?$/, (m) => content.useCases(main, m[1]), 'use-cases'],
   [/^#\/resources(?:\/([\w-]+))?\/?$/, (m) => content.resources(main, m[1]), 'resources'],
-  [/^#\/help(?:\/([\w-]+))?\/?(?:#[\w-]+)?$/, (m) => content.help(main, m[1]), 'help'],
+  [/^#\/help(?:\/((?:topic\/)?[\w-]+))?\/?(?:#[\w-]+)?$/, (m) => content.help(main, m[1]), 'help'],
   [/^#\/doc\/([\w-]+)\/?$/, (m) => views.doc(main, m[1]), ''],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
@@ -59,10 +59,11 @@ async function router(force = false) {
   document.body.classList.toggle('is-reader', mode === 'reader');
   document.body.classList.toggle('is-embed', mode === 'embed');
   document.querySelectorAll('[data-nav]').forEach((a) => {
-    if (a.dataset.nav === mode) a.setAttribute('aria-current', 'page');
+    if (a.dataset.nav === mode || (a.dataset.navGroup || '').split(' ').includes(mode)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   closeMenu();
+  closeDrops();
   window.scrollTo(0, 0);
 
   try {
@@ -132,6 +133,36 @@ if (account) {
     if (e.key === 'Escape') { closeMenu(); $('.account__btn', account)?.focus(); }
   });
 }
+
+// Header dropdowns (Product, Help): open on click or hover, close on Escape, outside click or navigation.
+function closeDrops(except = null) {
+  document.querySelectorAll('.nav-drop.is-open').forEach((d) => {
+    if (d === except) return;
+    d.classList.remove('is-open');
+    d.querySelector('.nav-drop__btn').setAttribute('aria-expanded', 'false');
+  });
+}
+document.querySelectorAll('.nav-drop').forEach((drop) => {
+  const btn = drop.querySelector('.nav-drop__btn');
+  let hoverAt = 0;
+  const set = (open) => { closeDrops(drop); drop.classList.toggle('is-open', open); btn.setAttribute('aria-expanded', String(open)); };
+  // A click right after hover opened the menu keeps it open instead of closing it again.
+  btn.addEventListener('click', () => set(Date.now() - hoverAt < 600 ? true : !drop.classList.contains('is-open')));
+  if (matchMedia('(hover: hover)').matches) {
+    let t;
+    drop.addEventListener('mouseenter', () => { clearTimeout(t); if (!drop.classList.contains('is-open')) hoverAt = Date.now(); set(true); });
+    drop.addEventListener('mouseleave', () => { t = setTimeout(() => set(false), 150); });
+  }
+  drop.addEventListener('keydown', (e) => {
+    const links = [...drop.querySelectorAll('.nav-drop__panel a')];
+    if (e.key === 'Escape' && drop.classList.contains('is-open')) { set(false); btn.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); if (!drop.classList.contains('is-open')) set(true); const i = links.indexOf(document.activeElement); links[(i + 1) % links.length].focus(); }
+    else if (e.key === 'ArrowUp' && drop.classList.contains('is-open')) { e.preventDefault(); const i = links.indexOf(document.activeElement); links[(i - 1 + links.length) % links.length].focus(); }
+  });
+  drop.addEventListener('focusout', (e) => { if (!drop.contains(e.relatedTarget)) set(false); });
+  drop.querySelectorAll('.nav-drop__panel a').forEach((a) => a.addEventListener('click', () => set(false)));
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('.nav-drop')) closeDrops(); });
 
 // Footer copy depends on where publications are stored.
 const footerNote = $('#footer-note');

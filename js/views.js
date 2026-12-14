@@ -311,14 +311,16 @@ export async function pricing(main) {
     </table>`;
   main.innerHTML = `
   <div class="wrap">
-    <header class="page-head">
+    <header class="page-head page-head--pricing">
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
-      <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics and room for bigger files.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+      <div class="page-head__row">
+        <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics and room for bigger files.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+        <div class="billing">
+          <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
+        </div>
+      </div>
     </header>
-    <div class="billing">
-      <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
-    </div>
     <div class="plans" data-plans>${PLANS.map(plan).join('')}</div>
     <section class="section compare" aria-labelledby="compare-title">
       <h2 class="compare__title" id="compare-title">Compare plans</h2>

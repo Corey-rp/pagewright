@@ -1,6 +1,6 @@
 // Content pages: Features, Use cases, Resources (guides) and the Help center.
 // Plain data plus small renderers; everything is written for Pagewright as it works today.
-import { esc, setTitle, $, $$ } from './ui.js';
+import { esc, setTitle, icon, $, $$ } from './ui.js';
 
 const tag = (plan) => (plan ? ` <span class="tag-pro">${plan}</span>` : '');
 const cta = `<section class="content-cta">
@@ -305,62 +305,135 @@ const HELP = [
   ]],
 ];
 
-export function help(main, slug = null) {
+const TOPICS = {
+  start: ['flag', 'Make an account and publish your first book.'],
+  publishing: ['upload', 'Edit details, change pages and handle big files.'],
+  sharing: ['share', 'Links, embeds, downloads and promo images.'],
+  privacy: ['lock', 'Choose who can open each publication.'],
+  stats: ['chart', 'What the numbers mean and what each plan shows.'],
+  collections: ['grid', 'Shelves on your profile and clickable pages.'],
+  account: ['user', 'Your plan, upgrades and signing in.'],
+  trouble: ['help', 'Blank pages, videos and uploads that stop.'],
+};
+const POPULAR = ['visibility', 'embed', 'file-size', 'links'];
+
+function helpData() {
   const all = HELP.flatMap(([cat, name, items]) => items.map(([id, q, a]) => ({ cat, catName: name, id, q, a })));
+  const topics = HELP.map(([cat, name, items]) => ({ cat, name, icon: TOPICS[cat][0], blurb: TOPICS[cat][1], count: items.length }));
+  return { all, topics };
+}
+
+const topicNav = (topics, current) => `
+  <nav class="help-side" aria-label="Help topics">
+    <p class="help-side__title"><a href="#/help">${icon('arrow-left')}Help center</a></p>
+    <ul>${topics.map((t) => `<li><a href="#/help/topic/${t.cat}"${t.cat === current ? ' aria-current="true"' : ''}>${icon(t.icon)}<span>${t.name}</span></a></li>`).join('')}</ul>
+  </nav>`;
+
+const stuck = `<aside class="help-stuck">
+    <div><h2>Still stuck?</h2><p>The guides walk through whole tasks, step by step.</p></div>
+    <a class="btn" href="#/resources">Read the guides</a>
+  </aside>`;
+
+export function help(main, slug = null) {
+  const { all, topics } = helpData();
+  const hashTopic = location.hash.split('#')[2];
+  if (!slug && hashTopic && TOPICS[hashTopic]) { location.replace(`#/help/topic/${hashTopic}`); return null; }
+
+  // A topic: every answer in it, opened one at a time.
+  if (slug && slug.startsWith('topic/')) {
+    const t = topics.find((x) => x.cat === slug.slice(6));
+    if (!t) { location.hash = '#/help'; return null; }
+    setTitle(`${t.name}: help`);
+    const items = all.filter((x) => x.cat === t.cat);
+    main.innerHTML = `
+    <div class="wrap content help-layout">
+      ${topicNav(topics, t.cat)}
+      <div class="help-main">
+        <header class="help-topic-head">
+          <span class="help-icon help-icon--lg">${icon(t.icon)}</span>
+          <div><h1>${t.name}</h1><p>${t.blurb}</p></div>
+        </header>
+        <div class="help-qs">${items.map((x, i) => `
+          <details class="help-q"${i === 0 ? ' open' : ''}>
+            <summary><span>${x.q}</span>${icon('chevron-down')}</summary>
+            <div class="help-q__body"><p>${x.a}</p><a class="help-q__link" href="#/help/${x.id}">Link to this answer</a></div>
+          </details>`).join('')}</div>
+        ${stuck}
+      </div>
+    </div>`;
+    return null;
+  }
+
+  // One answer on its own page.
   const art = slug ? all.find((x) => x.id === slug) : null;
   if (slug && !art) { location.hash = '#/help'; return null; }
   if (art) {
     setTitle(art.q);
+    const t = topics.find((x) => x.cat === art.cat);
     const sib = all.filter((x) => x.cat === art.cat && x !== art);
     main.innerHTML = `
-    <div class="wrap content">
-      <article class="article help-article">
-        <p class="kicker"><a href="#/help">Help center</a> / <a href="#/help#${art.cat}">${art.catName}</a></p>
+    <div class="wrap content help-layout">
+      ${topicNav(topics, art.cat)}
+      <article class="help-main help-article">
+        <p class="help-crumb"><a href="#/help">Help center</a>${icon('chevron-right')}<a href="#/help/topic/${art.cat}">${art.catName}</a></p>
         <h1>${art.q}</h1>
-        <p>${art.a}</p>
-        ${sib.length ? `<nav class="article__more" aria-label="Related"><p class="kicker">Related</p><ul>${sib.map((x) => `<li><a href="#/help/${x.id}">${x.q}</a></li>`).join('')}</ul></nav>` : ''}
-        <p class="meta help-foot">Still stuck? Read the <a href="#/resources">guides</a>, or look through <a href="#/help">all help topics</a>.</p>
+        <div class="help-answer"><span class="help-icon">${icon(t.icon)}</span><p>${art.a}</p></div>
+        ${sib.length ? `<section class="help-next" aria-labelledby="hn-title"><h2 id="hn-title">More in ${art.catName}</h2>
+          <ul>${sib.map((x) => `<li><a href="#/help/${x.id}"><span>${x.q}</span>${icon('arrow-right')}</a></li>`).join('')}</ul></section>` : ''}
+        ${stuck}
       </article>
     </div>`;
     return null;
   }
+
+  // Home: search, popular answers, then topics as cards.
   setTitle('Help center');
+  const pop = POPULAR.map((id) => all.find((x) => x.id === id)).filter(Boolean);
   main.innerHTML = `
-  <div class="wrap content">
-    <header class="page-head content-head help-head">
+  <div class="help-hero">
+    <div class="wrap help-hero__inner">
       <p class="kicker">Help center</p>
       <h1>How can we help?</h1>
       <div class="help-search">
+        ${icon('search')}
         <label class="vh" for="help-q">Search help</label>
         <input id="help-q" type="search" placeholder="Search, for example: embed, private, file size" autocomplete="off">
       </div>
-      <p class="help-count meta" aria-live="polite"></p>
-    </header>
-    <div class="help-cats">${HELP.map(([cat, name, items]) => `
-      <section class="help-cat" id="${cat}" aria-labelledby="hc-${cat}">
-        <h2 id="hc-${cat}">${name}</h2>
-        <ul>${items.map(([id, q, a]) => `<li data-text="${esc(`${q} ${a} ${name}`.toLowerCase())}"><a href="#/help/${id}">${q}</a></li>`).join('')}</ul>
-      </section>`).join('')}</div>
-    <p class="notice help-none" hidden>Nothing matches that. Try a shorter word, or browse the topics.</p>
+      <p class="help-popular"><span>Popular:</span>${pop.map((x) => `<a href="#/help/${x.id}">${x.q}</a>`).join('')}</p>
+    </div>
+  </div>
+  <div class="wrap content help-home">
+    <section class="help-results" aria-live="polite" hidden>
+      <h2 class="help-results__count"></h2>
+      <ul></ul>
+      <p class="help-none" hidden>Nothing matches that. Try a shorter word, or browse the topics below.</p>
+    </section>
+    <section class="help-topics" aria-labelledby="ht-title">
+      <h2 id="ht-title" class="help-section-title">Browse by topic</h2>
+      <ul class="help-cards">${topics.map((t) => `<li><a class="help-card" href="#/help/topic/${t.cat}">
+        <span class="help-icon">${icon(t.icon)}</span>
+        <span class="help-card__name">${t.name}</span>
+        <span class="help-card__blurb">${t.blurb}</span>
+        <span class="help-card__count">${t.count} answers ${icon('arrow-right')}</span>
+      </a></li>`).join('')}</ul>
+    </section>
+    ${stuck}
   </div>`;
   const input = $('#help-q', main);
-  const count = $('.help-count', main);
+  const results = $('.help-results', main);
+  const list = $('ul', results);
   input.addEventListener('input', () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    $$('.help-cat', main).forEach((sec) => {
-      let any = 0;
-      $$('li', sec).forEach((li) => {
-        const ok = words.every((w) => li.dataset.text.includes(w));
-        li.hidden = !ok;
-        if (ok) any++;
-      });
-      sec.hidden = !any;
-      shown += any;
-    });
-    count.textContent = words.length ? `${shown} ${shown === 1 ? 'article' : 'articles'} found` : '';
-    $('.help-none', main).hidden = shown > 0;
+    results.hidden = !words.length;
+    $('.help-topics', main).hidden = words.length > 0;
+    if (!words.length) return;
+    const hits = all.filter((x) => words.every((w) => `${x.q} ${x.a} ${x.catName}`.toLowerCase().includes(w)));
+    $('.help-results__count', results).textContent = `${hits.length} ${hits.length === 1 ? 'answer' : 'answers'} for “${input.value.trim()}”`;
+    list.innerHTML = hits.map((x) => `<li><a class="help-result" href="#/help/${x.id}">
+      <span class="help-result__cat">${esc(x.catName)}</span>
+      <span class="help-result__q">${x.q}</span>
+      <span class="help-result__a">${x.a.length > 150 ? `${x.a.slice(0, 150).replace(/\s+\S*$/, '')}…` : x.a}</span></a></li>`).join('');
+    $('.help-none', results).hidden = hits.length > 0;
   });
-  if (location.hash.split('#')[2]) $(`#${CSS.escape(location.hash.split('#')[2])}`, main)?.scrollIntoView();
   return null;
 }
