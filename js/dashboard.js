@@ -616,12 +616,12 @@ export async function sales(main) {
   const account = status.error
     ? `<p class="notice">${esc(status.error)}</p>`
     : !status.connected
-      ? `<p>Connect a Stripe account to get paid. Buyers pay by card and the money goes to your Stripe account. Pagewright keeps ${FEE_PERCENT}% of each sale plus the card processing fee (about 2.9% + 30c).</p>
+      ? `<p><strong>Get paid with Stripe.</strong> Each sale goes to your Stripe account, minus Pagewright's ${FEE_PERCENT}% and the card fee (about 2.9% + 30¢).</p>
          <button class="btn btn--primary" type="button" data-onboard>Connect Stripe</button>`
       : !ready
         ? `<p>Stripe needs a few more details before you can take payments.</p>
            <button class="btn btn--primary" type="button" data-onboard>Finish setting up Stripe</button>`
-        : `<p><span class="sale-ok">Ready to sell.</span> Payouts go to your Stripe account on Stripe's schedule.</p>
+        : `<p><span class="sale-ok">Ready to sell.</span> You keep about 92% of each sale, minus 30¢. Payouts go to your Stripe account on Stripe's schedule.</p>
            <button class="btn" type="button" data-stripe>Open Stripe dashboard</button>`;
 
   host.innerHTML = `
