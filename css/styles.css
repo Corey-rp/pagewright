@@ -370,12 +370,14 @@ dialog.sheet .share { margin-top: 0; border-top: 0; padding-top: 0; }
   display: grid; background: var(--paper); border: 1.5px solid var(--ink); border-radius: var(--radius);
   box-shadow: 0 18px 40px -16px rgba(20, 18, 16, .4); padding: 6px 0;
 }
-.account__menu a, .account__menu button {
+/* The menu sits inside .site-nav, whose link rule (no side padding, underline border) is more
+   specific than .account__menu a, so these selectors are raised above it. */
+.site-header .account .account__menu a, .site-header .account .account__menu button {
   display: block; width: 100%; text-align: left; padding: 10px 16px; border: 0; background: none;
-  text-decoration: none; font-size: .92rem; cursor: pointer;
+  text-decoration: none; font-size: .92rem; font-weight: 500; white-space: nowrap; cursor: pointer;
 }
-.account__menu a:hover, .account__menu button:hover { background: var(--paper-2); color: var(--ink); }
-.account__menu button { border-top: 1px solid var(--rule); margin-top: 4px; }
+.site-header .account .account__menu a:hover, .site-header .account .account__menu button:hover { background: var(--paper-2); color: var(--ink); }
+.site-header .account .account__menu button { border-top: 1px solid var(--rule); margin-top: 4px; }
 .account__who { padding: 8px 16px 10px; border-bottom: 1px solid var(--rule); margin-bottom: 4px; display: grid; gap: 2px; font-size: .9rem; }
 .account__who span { color: var(--muted); font-size: .8rem; }
 
