@@ -97,15 +97,15 @@ export const PLAN_FEATURES = [
     { label: 'Your logo and colours in the reader', free: false, starter: false, pro: true, team: true, card: 'Your logo and colours in the reader' },
   ] },
   { section: 'Team', rows: [
-    // Not built yet: one account holds one profile (0001_init.sql); no roles or shared library.
-    { label: 'Seats', free: '1', starter: '1', pro: '1', team: 'Up to 5', card: (v) => (v === '1' ? '' : `${v} seats`), soon: true },
-    { label: 'Editor and viewer roles', free: false, starter: false, pro: false, team: true, card: 'Editor and viewer roles', soon: true },
-    { label: 'Shared library and team profile', free: false, starter: false, pro: false, team: true, card: 'Shared library and team profile', soon: true },
+    // js/dashboard.js team() and plan(), 0017_teams.sql, 0018_team_billing.sql: seat_limit follows what the subscription pays for (5 to 25)
+    { label: 'Members', free: '1', starter: '1', pro: '1', team: '5 included, up to 25', card: (v) => (v === '1' ? '' : 'Up to 25 members: 5 included, then $15 a month each') },
+    { label: 'Editor and viewer roles', free: false, starter: false, pro: false, team: true, card: 'Editor and viewer roles' },
+    { label: 'Shared library and team profile', free: false, starter: false, pro: false, team: true, card: 'Shared library and team profile' },
   ] },
   { section: 'Account and support', rows: [
-    // js/cloud.js:1064-1100 (Stripe subscriptions), js/dashboard.js plan(). Team is set up by email.
-    { label: 'Pay by card, monthly or yearly', free: false, starter: true, pro: true, team: 'By email', card: (v) => (v === true ? 'Pay by card, monthly or yearly, and cancel any time' : '') },
-    { label: 'Manage billing and invoices', free: false, starter: true, pro: true, team: false },
+    // js/cloud.js (Stripe subscriptions), js/dashboard.js plan(). Team is paid by card too, once 0018 is run (otherwise the Pricing page shows Contact us).
+    { label: 'Pay by card, monthly or yearly', free: false, starter: true, pro: true, team: true, card: (v) => (v === true ? 'Pay by card, monthly or yearly, and cancel any time' : '') },
+    { label: 'Manage billing and invoices', free: false, starter: true, pro: true, team: true },
     // js/account.js, supabase/migrations/0016_account_deletion.sql
     { label: 'Export your data', free: true, starter: true, pro: true, team: true },
     { label: 'Delete your account', free: true, starter: true, pro: true, team: true },
@@ -136,4 +136,97 @@ export function planCardFeatures(planId) {
     }
   }
   return out;
+}
+
+// ------------------------------------------------------------------ Team pricing and the members stepper
+// Cents, in US dollars. The server holds the same table (supabase/functions/pw-billing/index.ts, TEAM, and
+// pw-stripe-webhook/index.ts, TEAM_PRICES); the browser only shows prices, it never sets them.
+// The base price includes 5 members, each extra member is added on top, 25 members at most.
+// Yearly is twelve months less 10%.
+export const TEAM = {
+  included: 5, max: 25,
+  month: { base: 7900, extra: 1500 },
+  year: { base: 85320, extra: 16200 },
+};
+
+/** Whole dollars, or dollars and cents when there are cents: 7900 -> "$79", 85320 -> "$853.20", 409320 -> "$4,093.20". */
+export const dollars = (cents) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+/** The members a stepper may hold: a whole number from 5 to 25, otherwise the fallback. */
+export const clampMembers = (v, fallback = TEAM.included) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(TEAM.max, Math.max(TEAM.included, n)) : fallback;
+};
+
+/** What a Team costs for `members` people: { total, perMonth } in cents, billed every month or every year. */
+export function teamPrice(members, yearly) {
+  const t = yearly ? TEAM.year : TEAM.month;
+  const total = t.base + t.extra * (clampMembers(members) - TEAM.included);
+  return { total, perMonth: yearly ? Math.round(total / 12) : total };
+}
+
+/** The sentence under the stepper: "$109 a month for 7 members" or "$1,177.20 a year for 7 members". */
+export function teamTotalText(members, yearly) {
+  const n = clampMembers(members);
+  const { total, perMonth } = teamPrice(n, yearly);
+  return `<strong>${dollars(total)} a ${yearly ? 'year' : 'month'}</strong> for ${n} members${yearly ? ` (${dollars(perMonth)} a month)` : ''}`;
+}
+
+/**
+ * The members stepper: minus and plus buttons around a number box, with a label. Several can
+ * stand on one page, so give each its own id. `min` is the lowest allowed (5 or more).
+ */
+export function membersStepperHtml({ id, value = TEAM.included, min = TEAM.included, label = 'Members' }) {
+  const v = Math.min(TEAM.max, Math.max(min, value));
+  return `<div class="members" data-members data-min="${min}">
+    <label class="members__label" for="${id}">${label}</label>
+    <div class="members__row">
+      <button class="members__btn" type="button" data-members-step="-1" aria-label="One member fewer" ${v <= min ? 'disabled' : ''}>&minus;</button>
+      <input class="members__input" id="${id}" type="number" inputmode="numeric" min="${min}" max="${TEAM.max}" step="1" value="${v}" aria-describedby="${id}-hint">
+      <button class="members__btn" type="button" data-members-step="1" aria-label="One member more" ${v >= TEAM.max ? 'disabled' : ''}>&plus;</button>
+    </div>
+    <p class="members__hint" id="${id}-hint">${min} to ${TEAM.max} members</p>
+  </div>`;
+}
+
+/**
+ * Wires every stepper inside `root` once (the buttons and the box work even after the page
+ * re-renders the stepper). onChange(members, stepperElement) runs on every valid change.
+ */
+export function bindMembersSteppers(root, onChange) {
+  const read = (el) => {
+    const input = el.querySelector('.members__input');
+    const min = Number(el.dataset.min) || TEAM.included;
+    return { input, min, value: Math.min(TEAM.max, Math.max(min, clampMembers(input.value, min))) };
+  };
+  const sync = (el, n) => {
+    const { input, min } = read(el);
+    input.value = String(n);
+    el.querySelector('[data-members-step="-1"]').disabled = n <= min;
+    el.querySelector('[data-members-step="1"]').disabled = n >= TEAM.max;
+  };
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-members-step]');
+    const el = b?.closest('[data-members]');
+    if (!el) return;
+    const { value, min } = read(el);
+    const n = Math.min(TEAM.max, Math.max(min, value + Number(b.dataset.membersStep)));
+    sync(el, n);
+    onChange(n, el);
+  });
+  // Typing: update the total at once when the number is valid; fix an out-of-range number when the box is left.
+  root.addEventListener('input', (e) => {
+    const el = e.target.closest?.('.members__input')?.closest('[data-members]');
+    if (!el) return;
+    const n = Math.round(Number(e.target.value));
+    const { min } = read(el);
+    if (Number.isFinite(n) && n >= min && n <= TEAM.max) { sync(el, n); onChange(n, el); }
+  });
+  root.addEventListener('change', (e) => {
+    const el = e.target.closest?.('.members__input')?.closest('[data-members]');
+    if (!el) return;
+    const { value } = read(el);
+    sync(el, value);
+    onChange(value, el);
+  });
 }

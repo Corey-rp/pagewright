@@ -90,6 +90,10 @@ export function renderChecks(box, btn, chk) {
     blocked = true;
     out.push(['block', `<strong>${chk.buyers === 1 ? 'One of your publications has' : `${chk.buyers} of your publications have`} buyers.</strong> Buyers keep access to what they paid for, so these cannot be deleted here. Contact support at <a href="mailto:${SUPPORT}">${SUPPORT}</a> and we will sort it out with you.`]);
   }
+  if (chk.teamMembers) {
+    blocked = true;
+    out.push(['block', `<strong>Your team still has ${chk.teamMembers === 1 ? 'another member' : `${chk.teamMembers} other members`}.</strong> Deleting your account would end the team's access to its files. Remove your team members or dissolve the team first, in <a href="#/dashboard/team">Dashboard, Team</a>.`]);
+  }
   if (chk.seller) {
     out.push(['info', `<strong>Your Stripe seller account is connected.</strong> Deleting your Pagewright account does not close it. Close it separately in Stripe: <a href="${STRIPE_CLOSE}" rel="noopener" target="_blank">how to close a Stripe account</a>.`]);
   }

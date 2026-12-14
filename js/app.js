@@ -1,6 +1,6 @@
 // Entry point: a tiny hash router plus the header's account menu.
 // Routes: #/, #/explore, #/upload, #/doc/:id, #/read/:id[/page], #/embed/:id,
-//         #/gif/:id, #/signin, #/me, #/settings, #/u/:handle
+//         #/gif/:id, #/signin, #/me, #/dashboard/team, #/settings, #/u/:handle, #/t/:handle
 import * as views from './views.js';
 import * as dash from './dashboard.js';
 import * as content from './content.js';
@@ -36,6 +36,7 @@ const routes = [
   [/^#\/signin\/create\/?$/, () => views.signin(main, 'signup'), 'signin'],
   [/^#\/signin\/?$/, () => views.signin(main), 'signin'],
   [/^#\/(?:me|dashboard)\/?$/, () => views.me(main), 'me'],
+  [/^#\/dashboard\/team\/?$/, () => dash.team(main), 'me'],
   [/^#\/dashboard\/stats\/?$/, () => dash.stats(main), 'me'],
   [/^#\/dashboard\/stats\/([\w-]+)\/?$/, (m) => dash.stats(main, m[1]), 'me'],
   [/^#\/dashboard\/branding\/?$/, () => dash.branding(main), 'me'],
@@ -46,6 +47,7 @@ const routes = [
   [/^#\/settings\/?$/, () => views.settings(main), 'settings'],
   [/^#\/account-deleted\/?$/, () => accountDeleted(main), ''],
   [/^#\/u\/([\w]+)\/?$/, (m) => views.profile(main, m[1]), ''],
+  [/^#\/t\/([\w]+)\/?$/, (m) => views.teamProfile(main, m[1]), ''],
 ];
 
 async function router(force = false) {
@@ -243,6 +245,9 @@ if (footerNote && cloudMode) {
 
 // replaceState (used by the reader to remember the page) does not fire hashchange, so
 // lastRoute is compared on the route prefix to avoid remounting the reader.
+// The dashboard's Personal/Team switch (and invitation answers) redraw the current page.
+window.addEventListener('pw:scope', () => { router(true); });
+
 window.addEventListener('hashchange', () => {
   const cur = lastRoute || '';
   const next = location.hash;
@@ -261,7 +266,7 @@ async function start() {
       c.onAuthChange((user) => {
         renderAccount(user);
         // Views that depend on who is signed in are redrawn.
-        if (/^#\/(upload|edit|gif|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
+        if (/^#\/(upload|edit|gif|me|dashboard|settings|signin|doc|u|t)\b/.test(location.hash)) router(true);
       });
       if (authError) toast(`Sign-in failed: ${authError}`);
       if (c.getUser()) {

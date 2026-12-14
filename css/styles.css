@@ -1423,3 +1423,51 @@ dialog.del { border-color: var(--red); }
   .del .sheet__actions { flex-direction: column-reverse; align-items: stretch; }
   .del .sheet__actions .btn { width: 100%; justify-content: center; }
 }
+
+/* Teams (0017): library switch, invitation banner, members table */
+.scope { display: grid; gap: 4px; margin: 0 0 18px; }
+.scope__label { font: 700 .65rem/1.2 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.scope select { font: inherit; font-size: .9rem; padding: 8px 10px; border: 1px solid var(--ink); border-radius: var(--radius); background: var(--paper); color: var(--ink); width: 100%; }
+.invites { margin: 0 0 28px; border: 1px solid var(--ink); border-left: 3px solid var(--red); border-radius: var(--radius); background: var(--paper-2); }
+.invites__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 14px 18px; }
+.invites__row + .invites__row { border-top: 1px solid var(--rule); }
+.invites__row p { margin: 0; max-width: 56ch; }
+.invites__btns { display: flex; gap: 10px; flex: none; }
+.team-panel + .team-panel { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--ink); }
+.team-panel .dash__head h1 { font-size: clamp(1.8rem, 3.4vw, 2.4rem); }
+.team-form, .team-details, .team-invite { max-width: 520px; }
+.team-table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.team-table th, .team-table td { text-align: left; padding: 11px 14px 11px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+.team-table thead th { font: 700 .7rem/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--ink); }
+.team-table tbody th { font-weight: 600; }
+.team-table select { font: inherit; font-size: .9rem; padding: 6px 8px; border: 1px solid var(--ink); border-radius: var(--radius); background: var(--paper); }
+.team-roles { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: .9rem; color: var(--ink-2); max-width: 66ch; }
+.team-sub { font: 600 1rem/1.3 var(--sans); margin: 24px 0 8px; }
+.team-invites { list-style: none; margin: 0; padding: 0; }
+.team-invites li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.form-ok { margin: 0; color: var(--ink); font-weight: 600; padding-left: 12px; border-left: 3px solid var(--ink); }
+.doc__team { margin: 4px 0 0; font-size: .95rem; color: var(--ink-2); }
+.team-panel .upsell, .dash__main > .upsell { max-width: 62ch; }
+@media (max-width: 860px) {
+  .team-table { font-size: .9rem; }
+  .team-table th, .team-table td { padding-right: 8px; }
+}
+
+/* Team members stepper (Pricing page and Plan page) */
+.members { margin: 0 0 12px; }
+.members__label { display: block; margin: 0 0 6px; font: 700 .72rem/1.2 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+.members__row { display: flex; align-items: stretch; width: 100%; max-width: 220px; }
+.members__btn { flex: none; width: 44px; min-height: 44px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font: 600 1.25rem/1 var(--sans); cursor: pointer; border-radius: var(--radius); }
+.members__btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.members__btn:disabled { opacity: .4; cursor: not-allowed; }
+.members__input { flex: 1; min-width: 0; width: 100%; min-height: 44px; margin: 0 -1.5px; padding: 0 6px; text-align: center; font: 600 1.1rem/1 var(--sans); color: var(--ink); background: #FFFDF8; border: 1.5px solid var(--ink); border-radius: 0; -moz-appearance: textfield; appearance: textfield; }
+.members__input::-webkit-outer-spin-button, .members__input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.members__btn:focus-visible, .members__input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; position: relative; z-index: 1; }
+.members__hint { margin: 6px 0 0; font-size: .8rem; color: var(--muted); }
+.members__total { margin: 0 0 14px; color: var(--ink-2); }
+.members__total strong { color: var(--ink); font-weight: 700; }
+.members__more { margin: 10px 0 0; font-size: .85rem; color: var(--muted); }
+.plan__cta .members__row { max-width: none; }
+.plan__cta .members__hint { display: none; }
+.members-form { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; max-width: 340px; }
+.members-form .meta { margin: 6px 0; }

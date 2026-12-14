@@ -3,6 +3,7 @@ import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo,
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
   canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, canUseVisibility,
+  canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
 import { openDownloadDialog } from './download.js';
@@ -13,7 +14,7 @@ import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
 import { fileLimitMb } from './config.js';
-import { PLAN_FEATURES, planCardFeatures, isSoon } from './plans.js';
+import { TEAM, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers, clampMembers, PLAN_FEATURES, planCardFeatures, isSoon } from './plans.js';
 import { formatPrice, buyPublication } from './sales.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
@@ -167,7 +168,9 @@ export async function home(main) {
 // ------------------------------------------------------------------ pricing
 // Plans. Prices are per month; yearly billing takes 10% off. Starter and Pro are paid by card
 // through Stripe (supabase/functions/pw-billing keeps its own copy of these prices: change both).
-// Team is arranged by email.
+// Team is paid by card too ($79 a month with 5 members, $15 more for each extra member, 25 at most:
+// the TEAM table in plans.js, and the server's own copy). Until 0018_team_billing.sql is run, or for
+// more than 25 members, the Team card says Contact us.
 const TEAM_MAIL = 'mailto:reupd.business@gmail.com?subject=Pagewright%20Team';
 const YEARLY_OFF = 0.10;
 const PLANS = [
@@ -186,8 +189,8 @@ const PLANS = [
     lead: 'Everything in Starter, plus:',
   },
   {
-    id: 'team', name: 'Team', monthly: 65,
-    pitch: 'For studios, shops and newsrooms that publish together. Set up by email.',
+    id: 'team', name: 'Team', monthly: 79,
+    pitch: 'For studios, shops and newsrooms that publish together, from 5 to 25 people.',
     lead: 'Everything in Pro, plus:',
   },
 ];
@@ -202,32 +205,45 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 const PRICING_FAQ = [
   ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
-  ['How do I pay?', 'Starter and Pro are paid by card through Stripe, monthly or yearly. Team is arranged by email: choose Contact us and we will set it up.'],
-  ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between Starter and Pro, pick the other plan there and the unused time on the old one is credited to you.'],
+  ['How do I pay?', 'Every paid plan is paid by card through Stripe, monthly or yearly. Team costs $79 a month and includes 5 members; each extra member is $15 a month, up to 25 members. Need more than 25? Contact us.'],
+  ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between plans, pick the other plan there and the unused time on the old one is credited to you. A Team can add or remove members from the Plan page: extra members are charged pro rata for the rest of the period, and removed ones are credited.'],
   ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
   ['What is the difference between unlisted and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
   ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books and large files you already have stay as they are, but new ones must fit the new plan.'],
 ];
 
 let yearlyBilling = false;
+let teamMembers = TEAM.included;
 const PENDING_PLAN = 'pw:plan';
 
 export async function pricing(main) {
   setTitle('Pricing', 'Pagewright plans: Free, Starter at $9 and Pro at $20 a month. Publish flipbooks, share them, embed them and sell them.');
   const user = cloudMode ? await getUser() : null;
+  // Team by card needs the 0018 database update; without it the Team card says Contact us.
+  const teamReady = cloudMode ? await cloud().then((c) => c.teamBillingReady()).catch(() => false) : false;
   const current = user ? planOf(user) : null;
   const freeCta = user
     ? '<a class="btn btn--primary" href="#/upload">Publish</a>'
     : `<a class="btn btn--primary" href="${cloudMode ? '#/signin/create' : '#/upload'}">${cloudMode ? 'Create account' : 'Publish'}</a>`;
   const cta = (p) => {
+    if (p.id === current && p.id === 'team' && teamReady) return '<a class="btn" href="#/dashboard/plan">Change members</a>';
     if (p.id === current) return '<button class="btn" type="button" disabled>Your plan</button>';
     if (p.id === 'free') return current ? '<button class="btn" type="button" disabled>Included</button>' : freeCta;
-    if (p.id === 'team') return `<a class="btn" href="${TEAM_MAIL}">Contact us</a>`;
+    if (p.id === 'team' && !teamReady) return `<a class="btn" href="${TEAM_MAIL}">Contact us</a>`;
+    if (p.id === 'team') return `${membersStepperHtml({ id: 'team-members', value: teamMembers })}
+      <p class="members__total" data-members-total aria-live="polite">${teamTotalText(teamMembers, yearlyBilling)}</p>
+      <button class="btn" type="button" data-buy="team">${current && current !== 'free' ? 'Switch to Team' : 'Get Team'}</button>
+      <p class="members__more">More than ${TEAM.max}? <a class="text-link" href="${TEAM_MAIL}">Contact us</a></p>`;
     if (current === 'team') return '<button class="btn" type="button" disabled>Included</button>';
     if (!cloudMode) return '<button class="btn" type="button" disabled>Needs an account</button>';
     return `<button class="btn${p.featured ? ' btn--primary' : ''}" type="button" data-buy="${p.id}">${current && current !== 'free' ? `Switch to ${p.name}` : `Get ${p.name}`}</button>`;
   };
   const price = (p) => {
+    if (p.id === 'team' && teamReady) {
+      return yearlyBilling
+        ? { amount: dollars(Math.round(TEAM.year.base / 12)), per: 'a month', note: `${dollars(TEAM.year.base)} billed yearly with ${TEAM.included} members. Each extra member ${dollars(TEAM.year.extra)} a year.` }
+        : { amount: dollars(TEAM.month.base), per: 'a month', note: `Includes ${TEAM.included} members. Each extra member ${dollars(TEAM.month.extra)} a month.` };
+    }
     if (!p.monthly) return { amount: '$0', per: 'for good', note: 'No card needed' };
     if (!yearlyBilling) return { amount: money(p.monthly), per: 'a month', note: `or ${money(round2(p.monthly * 12 * (1 - YEARLY_OFF)))} a year, save 10%` };
     const year = round2(p.monthly * 12 * (1 - YEARLY_OFF));
@@ -293,10 +309,13 @@ export async function pricing(main) {
     $('[data-compare-note]', main).textContent = yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.';
     trackEvent('pricing-billing', { yearly: yearlyBilling });
   });
-  const buy = async (plan, interval, btn) => {
+  // The members stepper on the Team card: the total follows the box and the monthly/yearly switch.
+  const showTotal = () => { const t = $('[data-members-total]', main); if (t) t.innerHTML = teamTotalText(teamMembers, yearlyBilling); };
+  bindMembersSteppers(main, (n) => { teamMembers = n; showTotal(); });
+  const buy = async (plan, interval, btn, members = null) => {
     if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Opening checkout...'; }
     try {
-      await (await cloud()).startPlanCheckout(plan, interval);
+      await (await cloud()).startPlanCheckout(plan, interval, members);
     } catch (err) {
       toast(err.message || 'Could not open checkout.');
       if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; }
@@ -309,25 +328,27 @@ export async function pricing(main) {
     if (!btn) return;
     const plan = btn.dataset.buy;
     const interval = yearlyBilling ? 'year' : 'month';
+    const members = plan === 'team' ? teamMembers : null;
     trackEvent('pricing-cta', { plan, interval, signedIn: !!user });
     if (!user) {
       // Sign in first; this page picks the purchase up again when they are back.
-      try { sessionStorage.setItem(PENDING_PLAN, JSON.stringify({ plan, interval, at: Date.now() })); } catch { /* storage blocked */ }
+      try { sessionStorage.setItem(PENDING_PLAN, JSON.stringify({ plan, interval, members, at: Date.now() })); } catch { /* storage blocked */ }
       rememberReturn('#/pricing');
       toast('Sign in or create a free account to continue');
       location.hash = '#/signin';
       return;
     }
-    buy(plan, interval, btn);
+    buy(plan, interval, btn, members);
   });
   // Back from signing in with a plan chosen: carry on to checkout.
   if (user) {
     let pending = null;
     try { pending = JSON.parse(sessionStorage.getItem(PENDING_PLAN) || 'null'); sessionStorage.removeItem(PENDING_PLAN); } catch { /* storage blocked */ }
-    if (pending && Date.now() - pending.at < 30 * 60 * 1000 && ['starter', 'pro'].includes(pending.plan) && pending.plan !== current
+    if (pending && Date.now() - pending.at < 30 * 60 * 1000 && (['starter', 'pro'].includes(pending.plan) || (pending.plan === 'team' && teamReady)) && pending.plan !== current
         && (pending.interval === 'month' || pending.interval === 'year')) {
       yearlyBilling = pending.interval === 'year';
-      buy(pending.plan, pending.interval, $(`[data-buy="${pending.plan}"]`, main));
+      if (pending.plan === 'team') teamMembers = clampMembers(pending.members);
+      buy(pending.plan, pending.interval, $(`[data-buy="${pending.plan}"]`, main), pending.plan === 'team' ? teamMembers : null);
     }
   }
 }
@@ -544,6 +565,8 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
   };
 }
 
+const savedScope = () => { try { return localStorage.getItem('pw:scope') || ''; } catch { return ''; } };
+
 export async function upload(main) {
   setTitle('Publish');
   const user = cloudMode ? await requireUser(main, {
@@ -554,6 +577,9 @@ export async function upload(main) {
   if (cloudMode && !user) return null;
   const maxFileBytes = maxFileBytesFor(user);
   const limitMb = Math.round(maxFileBytes / 1024 / 1024);
+  // Teams the user may add books to (editors and owners of an active team). Empty before 0017.
+  const publishTeams = cloudMode ? (await teamRoles()).filter((r) => r.active && ['owner', 'editor'].includes(r.role)) : [];
+  const scopedTeam = publishTeams.find((r) => `team:${r.team_id}` === savedScope());
 
   main.innerHTML = `
   <div class="wrap">
@@ -584,7 +610,10 @@ export async function upload(main) {
           <label class="toggle"><span>Allow download<small>Readers can save the publication as a PDF, and the original file when it is a single PDF or a video.</small></span><input type="checkbox" name="allowDownload" checked></label>
           <label class="toggle"><span>Allow sharing<small>Show share links and embed code.</small></span><input type="checkbox" name="allowShare" checked></label>
         </fieldset>
-        ${cloudMode ? visibilityField('public', user) : ''}
+        ${publishTeams.length ? `<div class="field"><label for="pubto">Publish to</label>
+          <select id="pubto" name="team"><option value="">Personal</option>${publishTeams.map((r) => `<option value="${esc(r.team_id)}"${r === scopedTeam ? ' selected' : ''}>Team: ${esc(r.name)}</option>`).join('')}</select>
+          <span class="hint">A team book is shared with the team and shown on the team page. It cannot be sold.</span></div>` : ''}
+        ${cloudMode ? `<div data-vis>${visibilityField('public', scopedTeam ? { profile: { plan: 'team' } } : user)}</div>` : ''}
         <p class="form-error" role="alert" hidden></p>
         <div class="progress" hidden>
           <span class="meta" aria-live="polite"></span>
@@ -610,6 +639,10 @@ export async function upload(main) {
       if (f) titleEl.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
       else if (fallback && ed.items.length === 1) titleEl.value = fallback;
     },
+  });
+  // A team book follows the team's plan, so the visibility choices follow the chosen target.
+  $('#pubto', main)?.addEventListener('change', (e) => {
+    $('[data-vis]', main).innerHTML = visibilityField('public', e.target.value ? { profile: { plan: 'team' } } : user);
   });
   main.addEventListener('pages-change', (e) => {
     const pages = e.detail;
@@ -662,6 +695,7 @@ export async function upload(main) {
         allowDownload: data.get('allowDownload') === 'on',
         allowShare: data.get('allowShare') === 'on',
         visibility: String(data.get('visibility') || 'public'),
+        teamId: String(data.get('team') || '') || null,
       }, pages, cover, original, ({ index, loaded, total, overall }) => {
         const pct = Math.round(overall * 100);
         bar.style.width = `${pct}%`;
@@ -694,8 +728,9 @@ export async function editPages(main, id) {
   if (!p) return notFound(main);
   setTitle(`Edit pages: ${p.title}`);
   const user = p.source === 'cloud' ? await getUser() : null;
-  if (!isOwner(p, user) || p.source === 'sample') {
-    main.innerHTML = `<div class="wrap gate"><h1>Only the publisher can edit these pages.</h1><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
+  if (p.teamId) await teamRoles();
+  if (!canEdit(p, user) || p.source === 'sample') {
+    main.innerHTML = `<div class="wrap gate"><h1>Only the publisher or a team editor can edit these pages.</h1><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
     return null;
   }
   if (p.format !== 'media' || p.kind === 'video') {
@@ -770,7 +805,11 @@ export async function doc(main, id, paid = false) {
   if (!p) return notFound(main);
   setTitle(p.title, p.description);
   const user = p.source === 'cloud' ? await getUser() : null;
+  if (p.teamId) await teamRoles();
   const isOwner = p.source === 'local' || (user && user.id === p.owner);
+  // Owners, and editors of the book's team, manage it; deleting a team book is narrower.
+  const canManage = isOwner || canEdit(p, user);
+  const mayDelete = isOwner || canDelete(p, user);
   const canShare = p.allowShare !== false && p.status !== 'draft' && p.visibility !== 'private';
   const isVideo = p.kind === 'video';
   const by = p.publisherHandle
@@ -787,6 +826,7 @@ export async function doc(main, id, paid = false) {
       <p class="kicker">${esc(p.category || 'Other')}</p>
       <h1 class="doc__title">${esc(p.title)}</h1>
       <p class="doc__byline">Published by ${by}${p.date ? `, ${esc(formatDate(p.date))}` : ''}</p>
+      ${p.teamHandle ? `<p class="doc__team">From the team <a href="#/t/${esc(p.teamHandle)}">${esc(p.teamName || p.teamHandle)}</a></p>` : ''}
       <div class="doc__socials" data-socials></div>
       <dl class="doc__facts">
         <div><dt>${isVideo ? 'Type' : 'Pages'}</dt><dd>${isVideo ? 'Video' : (p.pages || '-')}</dd></div>
@@ -800,10 +840,10 @@ export async function doc(main, id, paid = false) {
         <a class="btn" href="#/read/${esc(p.id)}">${icon('book')}Read the first ${Math.min(p.previewPages, p.pages || p.previewPages)} pages</a>`
         : `<a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>`}
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
-        ${p.source === 'cloud' && isOwner ? '<a class="btn" href="#/me">Edit</a>' : ''}
-        ${isOwner && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
-        ${isOwner && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
-        ${isOwner ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
+        ${p.source === 'cloud' && canManage ? `<a class="btn" href="#/me"${p.teamId ? ` data-scope-to="team:${esc(p.teamId)}"` : ''}>Edit</a>` : ''}
+        ${canManage && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
+        ${canManage && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
+        ${mayDelete ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
       ${locked ? '<p class="doc__note" data-paying hidden>Payment received. Unlocking your copy...</p>' : ''}
@@ -811,7 +851,7 @@ export async function doc(main, id, paid = false) {
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
         : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>'
-        : p.visibility === 'private' ? '<p class="doc__note">Private: only you can see this publication. Change it in My publications.</p>'
+        : p.visibility === 'private' ? `<p class="doc__note">Private: ${p.teamId ? 'only the team can see this publication' : 'only you can see this publication'}. Change it in My publications.</p>`
         : p.visibility === 'unlisted' ? `<p class="doc__note">Unlisted: it is not on the shelf or ${isOwner ? 'your' : 'the publisher\'s'} profile, but anyone with the link can read it.</p>` : ''}
       ${canShare ? shareMarkup(p) : ''}
       ${p.credits?.length ? `<div class="doc__credits"><p class="footer-heading">Photography in this publication</p><ul>
@@ -821,7 +861,11 @@ export async function doc(main, id, paid = false) {
   ${p.source === 'cloud' && p.status !== 'draft' ? '<section class="wrap comments" data-comments aria-labelledby="comments-h"></section>' : ''}`;
   bindShare(main);
   const commentsSlot = $('[data-comments]', main);
-  if (commentsSlot) mountComments(commentsSlot, p, user, isOwner);
+  if (commentsSlot) mountComments(commentsSlot, p, user, canManage);
+  // Editing a team book opens the team library, not the personal one.
+  $('[data-scope-to]', main)?.addEventListener('click', (e) => {
+    try { localStorage.setItem('pw:scope', e.currentTarget.dataset.scopeTo); } catch { /* storage blocked */ }
+  });
   if (p.source === 'cloud' && p.publisherHandle) {
     // The publisher's social links (needs 0003_socials.sql; quietly absent without it).
     cloud().then((c) => c.getProfileByHandle(p.publisherHandle)).then((prof) => {
@@ -1245,7 +1289,20 @@ export async function me(main) {
   const user = await requireUser(main, { title: 'Sign in to see your publications.', lede: 'Your publications, with edit and delete, are here once you sign in.', returnTo: '#/dashboard' });
   if (!user) return null;
   const host = dashShell(main, 'publications', user);
-  host.innerHTML = `
+  const c = await cloud();
+  // The Library switch: the personal library, or the books of a team the user belongs to.
+  const team = await c.activeTeam();
+  const ownedTeam = (await teamRoles()).find((r) => r.role === 'owner' && r.active);
+  const teamRole = team?.role || '';
+  const mayEdit = !team || ['owner', 'editor'].includes(teamRole);
+  const formUser = team ? { ...user, profile: { ...user.profile, plan: 'team' } } : user;
+  host.innerHTML = team ? `
+    <header class="dash__head">
+      <p class="kicker">Team library</p>
+      <h1>${esc(team.name)}</h1>
+      <p>${mayEdit ? 'Books shared with the team. Editors can change pages and details; only the owner, or the editor who added a book, can delete it.' : 'You are a viewer, so you can read every team book but not change them.'} <a href="#/t/${esc(team.handle)}">View the team page</a>.</p>
+    </header>
+    <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>` : `
     <header class="dash__head">
       <h1>Publications</h1>
       <p>Edit titles, descriptions and permissions, or delete what you no longer want public. <a href="#/u/${esc(user.profile?.handle || '')}">View your public profile</a>.</p>
@@ -1254,7 +1311,7 @@ export async function me(main) {
     <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>`;
   const box = $('.mine', main);
   let pubs = [];
-  try { pubs = await (await cloud()).myPubs(); } catch (err) { box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
+  try { pubs = await c.myPubs(team?.team_id); } catch (err) { box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
   const row = (p) => `
     <li class="mine__item" data-id="${esc(p.id)}">
       <a class="mine__cover" href="#/doc/${esc(p.id)}" tabindex="-1" aria-hidden="true">${coverHtml(p)}</a>
@@ -1263,13 +1320,15 @@ export async function me(main) {
         <h2><a href="#/doc/${esc(p.id)}">${esc(p.title)}</a></h2>
         <p class="meta">${esc(p.kind === "video" ? "Video" : `${p.pages} ${p.pages === 1 ? "page" : "pages"}`)}, ${Number(p.views).toLocaleString()} ${Number(p.views) === 1 ? "view" : "views"}, ${esc(formatDate(p.date))}</p>
         <div class="mine__actions">
-          <button class="btn btn--small" type="button" data-edit aria-expanded="false">Edit</button>
-          ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
-          ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
+          ${mayEdit ? '<button class="btn btn--small" type="button" data-edit aria-expanded="false">Edit</button>' : ''}
+          ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
+          ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
           <a class="btn btn--small" href="#/dashboard/stats/${esc(p.id)}">Statistics</a>
           ${p.status !== 'draft' ? '<button class="btn btn--small" type="button" data-promo>Promo kit</button>' : ''}
           ${p.status !== 'draft' && p.kind !== 'video' ? `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF</a>` : ''}
-          <button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>
+          ${!team && ownedTeam && p.price == null && !p.teamId ? '<button class="btn btn--small" type="button" data-to-team>Move to team</button>' : ''}
+          ${team && teamRole === 'owner' ? '<button class="btn btn--small" type="button" data-out-team>Move out of team</button>' : ''}
+          ${!team || teamRole === 'owner' || (teamRole === 'editor' && p.createdBy === user.id) ? `<button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>` : ''}
         </div>
         <form class="form mine__form" hidden novalidate>
           <div class="field"><label for="t-${esc(p.id)}">Title</label><input id="t-${esc(p.id)}" name="title" type="text" maxlength="140" required value="${esc(p.title)}"></div>
@@ -1280,7 +1339,7 @@ export async function me(main) {
             <label class="toggle"><span>Allow download<small>${p.hasOriginal ? 'Readers can save it as a PDF and download the original file.' : 'Readers can save it as a PDF.'}</small></span><input type="checkbox" name="allowDownload" ${p.allowDownloadSetting ? 'checked' : ''}></label>
             <label class="toggle"><span>Allow sharing</span><input type="checkbox" name="allowShare" ${p.allowShare ? 'checked' : ''}></label>
           </fieldset>
-          ${visibilityField(p.visibility, user)}
+          ${visibilityField(p.visibility, formUser)}
           <p class="form-error" role="alert" hidden></p>
           <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Save</button><button class="btn btn--small" type="button" data-cancel>Cancel</button></div>
         </form>
@@ -1288,7 +1347,7 @@ export async function me(main) {
     </li>`;
   const draw = () => {
     box.innerHTML = pubs.length ? `<ul class="mine__list">${pubs.map(row).join('')}</ul>`
-      : '<div class="empty"><h2>Nothing published yet.</h2><p><a href="#/upload">Publish your first one</a>.</p></div>';
+      : `<div class="empty"><h2>Nothing published yet.</h2><p>${team && !mayEdit ? 'Books the team publishes appear here.' : '<a href="#/upload">Publish your first one</a>.'}</p></div>`;
   };
   draw();
   box.addEventListener('click', async (e) => {
@@ -1302,6 +1361,17 @@ export async function me(main) {
       form.hidden = !open;
       editBtn.setAttribute('aria-expanded', String(open));
       if (open) $('input[name="title"]', form).focus(); else editBtn.focus();
+    } else if (e.target.closest('[data-to-team]') || e.target.closest('[data-out-team]')) {
+      const into = !!e.target.closest('[data-to-team]');
+      if (!window.confirm(into
+        ? `Move "${p.title}" into the team "${ownedTeam.name}"? Team members will be able to read it, and editors can change it. Team books cannot be sold.`
+        : `Move "${p.title}" out of the team? It becomes your personal book and members lose access to it.`)) return;
+      try {
+        if (into) await c.movePubToTeam(p.id, ownedTeam.team_id); else await c.movePubOutOfTeam(p.id);
+        pubs = pubs.filter((x) => x !== p);
+        draw();
+        toast(into ? 'Moved into the team' : 'Moved out of the team');
+      } catch (err) { toast(err.message); }
     } else if (e.target.closest('[data-promo]')) {
       openPromoDialog(p, { allowed: ['pro', 'team'].includes(planOf(user)) });
     } else if (e.target.closest('[data-del]')) {
@@ -1410,6 +1480,38 @@ export async function profile(main, handle) {
   return null;
 }
 
+// ------------------------------------------------------------------ team page
+/** The public page of a team: its name, bio and public books. Not found unless the team is on the Team plan. */
+export async function teamProfile(main, handle) {
+  if (!cloudMode) { needsCloud(main, 'Team pages'); return null; }
+  const c = await cloud();
+  let res;
+  try { res = await c.getTeamProfile(handle); } catch (err) {
+    // Before the 0017 database update there are no teams at all.
+    console.warn(err.message);
+    return notFound(main, 'No team by that name.');
+  }
+  if (!res) return notFound(main, 'No team by that name.');
+  const { team, pubs } = res;
+  setTitle(team.name);
+  const mine = (await c.myTeamRoles()).find((r) => r.team_id === team.id && r.active);
+  main.innerHTML = `
+  <div class="wrap">
+    <header class="page-head profile-head">
+      <span class="avatar avatar--large" aria-hidden="true">${esc(team.name.trim().charAt(0).toUpperCase())}</span>
+      <div>
+        <p class="kicker">Team</p>
+        <h1>${esc(team.name)}</h1>
+        <p class="meta">#${esc(team.handle)}, ${pubs.length} ${pubs.length === 1 ? 'publication' : 'publications'}</p>
+        ${team.bio ? `<p>${esc(team.bio)}</p>` : ''}
+        ${mine ? '<p><a class="text-link" href="#/dashboard/team">Manage the team</a></p>' : ''}
+      </div>
+    </header>
+    <div class="grid" id="shelf-grid">${pubs.length ? pubs.map((p) => cardHtml(p)).join('') : '<div class="empty"><h2>Nothing published yet.</h2></div>'}</div>
+  </div>`;
+  return null;
+}
+
 // ------------------------------------------------------------------ profile settings
 export async function settings(main) {
   setTitle('Profile settings');
@@ -1433,7 +1535,7 @@ export async function settings(main) {
           free: 'Publish and share as much as you like. Unlisted and private publications and statistics come with paid plans.',
           starter: `Unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
           pro: `Private and unlisted publications, full statistics, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
-          team: 'Everything in Pro, set up by email. Seats and shared libraries are coming soon.',
+          team: 'Everything in Pro, with a shared library and roles for up to 25 members.',
         }[planOf({ profile: prof })]}</p>
       </div>
       <a class="btn" href="#/pricing">Compare plans</a>

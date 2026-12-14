@@ -9,6 +9,7 @@ let client = null;
 let clientPromise = null;
 let session = null;
 let profile = null;
+let rolesCache = null; // promise of the signed-in user's teams (see myTeamRoles)
 const authListeners = new Set();
 
 function loadScript(src) {
@@ -49,6 +50,7 @@ export function init() {
       // Defer: supabase-js warns against awaiting its API inside this callback.
       setTimeout(async () => {
         profile = null;
+        rolesCache = null;
         if (session) await loadProfile();
         authListeners.forEach((fn) => fn(getUser()));
       }, 0);
@@ -203,13 +205,18 @@ export async function getProfileByHandle(handle) {
 // ------------------------------------------------------------------ publications
 export const publicUrl = (path) => (path ? `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}` : '');
 
-const PUB_BASE = 'id, owner, kind, title, description, category, page_count, cover_path, original_path, allow_download, allow_share, status, views, created_at, updated_at, profiles(handle, display_name)';
+const PUB_BASE = 'id, owner, kind, title, description, category, page_count, cover_path, original_path, allow_download, allow_share, status, views, created_at, updated_at, profiles!publications_owner_fkey(handle, display_name)';
 // visibility comes from 0006_visibility.sql; until it has run, everything is public.
 let visReady = true;
 // price_cents, currency and preview_pages come from 0011_sales.sql.
 let salesReady = true;
 const SALE_COLS = ', price_cents, currency, preview_pages';
-const pubCols = () => (visReady ? `${PUB_BASE}, visibility` : PUB_BASE) + (salesReady ? SALE_COLS : '');
+// team_id, created_by and the team's name come from 0017_teams.sql.
+let teamsReady = true;
+const TEAM_COLS = ', team_id, created_by, teams(handle, name)';
+const pubCols = () => (visReady ? `${PUB_BASE}, visibility` : PUB_BASE) + (salesReady ? SALE_COLS : '') + (teamsReady ? TEAM_COLS : '');
+/** Whether this database has the Team tables and functions (0017_teams.sql has run). */
+export const canTeams = () => teamsReady;
 /** Whether this database supports selling publications (0011_sales.sql has run). */
 export const canSell = () => salesReady;
 /** Runs build(columns); retries without columns of migrations that have not run (0006, 0011). */
@@ -222,6 +229,11 @@ async function pubQuery(build) {
   if (visReady && missingColumn(res.error, /visibility/)) {
     visReady = false;
     console.warn('Unlisted and private publications are off until supabase/migrations/0006_visibility.sql is run.');
+    res = await build(pubCols());
+  }
+  if (teamsReady && missingColumn(res.error, /team_id|created_by|teams|relationship/)) {
+    teamsReady = false;
+    console.warn('Teams are off until supabase/migrations/0017_teams.sql is run.');
     res = await build(pubCols());
   }
   return res;
@@ -279,6 +291,10 @@ function normalize(row) {
     format: 'media',
     kind: row.kind,
     owner: row.owner,
+    teamId: row.team_id || null,
+    teamName: row.teams?.name || '',
+    teamHandle: row.teams?.handle || '',
+    createdBy: row.created_by || null,
     title: row.title,
     description: row.description || '',
     category: row.category || 'Other',
@@ -324,7 +340,8 @@ export async function listPubs({ q = '', category = '', owner = '', limit = 60 }
     // unlisted ones the owner can see in their own listings).
     if (visReady) query = query.eq('visibility', 'public');
     if (category && category !== 'All') query = query.eq('category', category);
-    if (owner) query = query.eq('owner', owner);
+    // A person's profile lists their own books; the books they run for a team are on the team page.
+    if (owner) { query = query.eq('owner', owner); if (teamsReady) query = query.is('team_id', null); }
     if (ts) query = query.textSearch('search', ts, { config: 'simple' });
     return query;
   });
@@ -333,12 +350,20 @@ export async function listPubs({ q = '', category = '', owner = '', limit = 60 }
   return withPrivateUrls(data.map(normalize));
 }
 
-export async function myPubs() {
+/** The signed-in user's books: their personal ones, or (teamId) the books of a team they belong to. */
+export async function myPubs(teamId = null) {
   await init();
   if (!session) return [];
-  const { data, error } = await pubQuery((cols) => client.from('publications').select(cols)
-    .eq('owner', session.user.id)
-    .order('created_at', { ascending: false }));
+  if (!teamId) await myTeamRoles();
+  const { data, error } = await pubQuery((cols) => {
+    let query = client.from('publications').select(cols).order('created_at', { ascending: false });
+    if (teamId && teamsReady) return query.eq('team_id', teamId);
+    query = query.eq('owner', session.user.id);
+    if (!teamsReady) return query;
+    // Books of a paused team (the owner is off the Team plan) stay the owner's to see and edit.
+    const paused = rolesData.filter((r) => !r.active && r.role === 'owner').map((r) => r.team_id).filter((id) => UUID.test(id));
+    return paused.length ? query.or(`team_id.is.null,team_id.in.(${paused.join(',')})`) : query.is('team_id', null);
+  });
   if (error) throw error;
   return withPrivateUrls(data.map(normalize));
 }
@@ -437,10 +462,11 @@ export async function updatePub(id, fields) {
 export async function setVisibility(pub, visibility) {
   await init();
   if (!['public', 'unlisted', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
-  if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can change who can see this.');
+  if (!(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can change who can see this.');
   if (!visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update. See SETUP-SUPABASE.md.');
   if (pub.price != null && visibility !== 'public') throw new Error('Publications for sale must be public. Make it free first under Dashboard, Sales.');
-  const plan = (await getMyProfile())?.plan;
+  // A team book follows the team owner's plan (the database checks it).
+  const plan = pub.teamId ? 'team' : (await getMyProfile())?.plan;
   if (visibility === 'unlisted' && !['starter', 'pro', 'team'].includes(plan)) throw new Error('Unlisted publications come with the Starter plan.');
   if (visibility === 'private' && !['pro', 'team'].includes(plan)) throw new Error('Private publications come with the Pro plan.');
   // Files move first, the row changes after. A book is never marked private while its files
@@ -460,7 +486,7 @@ export async function setVisibility(pub, visibility) {
 /** Finishes a file move that was interrupted: puts files where the current setting needs them. */
 export async function repairFiles(pub) {
   await init();
-  if (!visReady || !session || session.user.id !== pub.owner) return;
+  if (!visReady || !session || !(await mayEdit(pub))) return;
   await moveFiles(pub.owner, pub.id, isLocked(pub));
 }
 
@@ -577,12 +603,22 @@ async function removeFolder(folder, bucketName = SUPABASE_BUCKET) {
 export async function deletePub(pub) {
   await init();
   const folder = `${pub.owner}/${pub.id}`;
-  // The row goes first: if it cannot be deleted (people bought it), the files stay untouched.
-  const { error } = await client.from('publications').delete().eq('id', pub.id);
+  // A team book deleted by someone other than its owner: the storage policies need the book's
+  // row to exist (they look up its team), so the files go first and the row last. Team books
+  // cannot be sold, so there are no buyers to protect. If the caller may not delete it, the
+  // policies refuse both steps. (A database function could not delete the files at all.)
+  if (pub.teamId && session?.user.id !== pub.owner) {
+    await removeFolder(folder, SUPABASE_BUCKET);
+    await removeFolder(folder, PRIVATE_BUCKET);
+  }
+  // Otherwise the row goes first: if it cannot be deleted (people bought it), the files stay untouched.
+  const { data: gone, error } = await client.from('publications').delete().eq('id', pub.id).select('id');
   if (error) {
     if (error.code === '23503') throw new Error('People have bought this publication, so it cannot be deleted. You can make it free instead.');
     throw error;
   }
+  // RLS hides rows it does not allow, so a delete that changed nothing is reported.
+  if (!gone?.length) throw new Error('Only the team owner or the person who added this book can delete it.');
   await removeFolder(folder, bucketOf(pub));
   // Leftovers of an interrupted move can sit in the other bucket.
   await removeFolder(folder, isLocked(pub) ? SUPABASE_BUCKET : PRIVATE_BUCKET).catch(() => {});
@@ -737,7 +773,7 @@ export async function getEditablePages(pub) {
 export async function savePages(pub, items, onProgress) {
   await init();
   if (!session) throw new Error('Sign in to edit pages.');
-  if (session.user.id !== pub.owner) throw new Error('Only the publisher can edit these pages.');
+  if (!(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can edit these pages.');
   const bucketName = bucketOf(pub);
   const bucket = client.storage.from(bucketName);
   const folder = `${pub.owner}/${pub.id}`;
@@ -897,7 +933,15 @@ export async function publish(meta, pages, cover, original, onProgress) {
   await init();
   if (!session) throw new Error('Sign in to publish.');
   await getMyProfile();
-  const uid = session.user.id;
+  let uid = session.user.id;
+  let teamId = null;
+  // A team book belongs to the team owner, so its files and plan rules follow the owner.
+  if (meta.teamId) {
+    const t = (await myTeamRoles()).find((r) => r.team_id === meta.teamId && r.active && ['owner', 'editor'].includes(r.role));
+    if (!t) throw new Error('You cannot publish to that team.');
+    uid = t.owner;
+    teamId = t.team_id;
+  }
   const id = crypto.randomUUID();
   const folder = `${uid}/${id}`;
   const pad = (i) => String(i + 1).padStart(4, '0');
@@ -946,6 +990,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
       id, owner: uid, kind: meta.kind, title: meta.title, description: meta.description, category: meta.category,
       page_count: pages.length, allow_download: meta.allowDownload, allow_share: meta.allowShare, status: 'draft',
       ...(visibility !== 'public' ? { visibility } : {}),
+      ...(teamId ? { team_id: teamId } : {}),
     });
     if (insErr) {
       if (insErr.hint === 'pagewright_plan') throw new Error(insErr.message);
@@ -1006,6 +1051,139 @@ export async function publish(meta, pages, cover, original, onProgress) {
   }
 }
 
+// ------------------------------------------------------------------ teams (0017_teams.sql)
+const TEAM_SETUP = 'Teams need the 0017 database update. See SETUP-SUPABASE.md, Teams.';
+const teamRpcMissing = (e) => !!e && (e.code === 'PGRST202' || e.code === '42883' || /could not find the function/i.test(e.message || ''));
+let rolesData = [];
+
+/**
+ * The teams the signed-in user belongs to: [{ team_id, handle, name, bio, role, owner, seat_limit,
+ * seats_used, active }]. Empty when signed out or when 0017 has not run (which also switches
+ * the Team parts of the site off). Cached until something changes.
+ */
+export function myTeamRoles(force = false) {
+  if (force) rolesCache = null;
+  rolesCache ??= (async () => {
+    await init();
+    rolesData = [];
+    if (!session || !teamsReady) return rolesData;
+    const { data, error } = await client.rpc('my_team_roles');
+    if (error) {
+      if (teamRpcMissing(error)) { teamsReady = false; console.warn('Teams are off until supabase/migrations/0017_teams.sql is run.'); }
+      else console.warn('Could not load teams', error);
+      return rolesData;
+    }
+    rolesData = Array.isArray(data) ? data : [];
+    return rolesData;
+  })();
+  return rolesCache;
+}
+/** The caller's role in a team ('owner', 'editor', 'viewer') while the team is active, else ''. Needs myTeamRoles() to have run. */
+export const teamRole = (teamId) => rolesData.find((r) => r.team_id === teamId && r.active)?.role || '';
+/** True when the caller may edit this book: its publisher, or an editor or owner of its team. */
+async function mayEdit(pub) {
+  if (!session) return false;
+  if (session.user.id === pub.owner) return true;
+  if (!pub.teamId) return false;
+  await myTeamRoles();
+  return ['owner', 'editor'].includes(teamRole(pub.teamId));
+}
+
+// Which library the dashboard shows: 'personal' or 'team:<id>' (kept in this browser).
+const SCOPE_KEY = 'pw:scope';
+export function getScope() {
+  try { return localStorage.getItem(SCOPE_KEY) || 'personal'; } catch { return 'personal'; }
+}
+export function setScope(scope) {
+  try { localStorage.setItem(SCOPE_KEY, scope); } catch { /* storage blocked */ }
+  window.dispatchEvent(new CustomEvent('pw:scope'));
+}
+/** The team the dashboard is showing, or null for the personal library. */
+export async function activeTeam() {
+  const roles = await myTeamRoles();
+  const m = /^team:([0-9a-f-]{36})$/i.exec(getScope());
+  return (m && roles.find((r) => r.team_id === m[1] && r.active)) || null;
+}
+
+async function teamRpc(name, args) {
+  await init();
+  if (!session) throw new Error('Sign in first.');
+  const { data, error } = await client.rpc(name, args);
+  if (error) {
+    if (teamRpcMissing(error)) { teamsReady = false; throw new Error(TEAM_SETUP); }
+    throw new Error(error.message || 'Something went wrong.');
+  }
+  rolesCache = null;
+  return data;
+}
+export const createTeam = (handle, name) => teamRpc('create_team', { p_handle: handle, p_name: name });
+export const updateTeam = ({ name = null, bio = null, handle = null }) => teamRpc('update_team', { p_name: name, p_bio: bio, p_handle: handle });
+export const inviteMember = (target, role) => teamRpc('invite_member', { target, member_role: role });
+export const cancelInvite = (id) => teamRpc('cancel_invite', { p_id: id });
+export const myInvites = async () => {
+  await init();
+  if (!session || !teamsReady) return [];
+  const { data, error } = await client.rpc('my_invites');
+  if (error) { if (teamRpcMissing(error)) teamsReady = false; else console.warn('Could not load invitations', error); return []; }
+  return Array.isArray(data) ? data : [];
+};
+export const acceptInvite = (id) => teamRpc('accept_invite', { p_id: id });
+export const declineInvite = (id) => teamRpc('decline_invite', { p_id: id });
+export const setMemberRole = (teamId, userId, role) => teamRpc('set_member_role', { t: teamId, p_user: userId, member_role: role });
+export const removeMember = (teamId, userId) => teamRpc('remove_member', { t: teamId, p_user: userId });
+export const leaveTeam = (teamId) => teamRpc('leave_team', { t: teamId });
+export const dissolveTeam = (teamId) => teamRpc('dissolve_team', { t: teamId });
+export const movePubToTeam = (pubId, teamId) => teamRpc('move_pub_to_team', { pub: pubId, t: teamId });
+export const movePubOutOfTeam = (pubId) => teamRpc('move_pub_out_of_team', { pub: pubId });
+
+/** Members of a team (visible to its members): [{ userId, role, handle, name }]. */
+export async function listTeamMembers(teamId) {
+  await init();
+  const { data, error } = await client.from('team_members').select('user_id, role, created_at, profiles(handle, display_name)')
+    .eq('team_id', teamId).order('created_at');
+  if (error) throw error;
+  return data.map((m) => ({ userId: m.user_id, role: m.role, handle: m.profiles?.handle || '', name: m.profiles?.display_name || m.profiles?.handle || 'Member' }));
+}
+/** Pending invitations of the caller's own team: [{ id, role, expires, handle, name }]. */
+export async function listTeamInvites(teamId) {
+  await init();
+  const { data, error } = await client.from('team_invites').select('id, role, expires_at, profiles!team_invites_invitee_fkey(handle, display_name)')
+    .eq('team_id', teamId).gt('expires_at', new Date().toISOString()).order('created_at');
+  if (error) throw error;
+  return data.map((i) => ({ id: i.id, role: i.role, expires: i.expires_at, handle: i.profiles?.handle || '', name: i.profiles?.display_name || i.profiles?.handle || 'Invited' }));
+}
+
+/** The public team page: { team: { id, handle, name, bio }, pubs } or null (no such team, or not on the Team plan). */
+export async function getTeamProfile(handle) {
+  await init();
+  if (!teamsReady) throw new Error(TEAM_SETUP);
+  const { data, error } = await client.rpc('team_profile', { p_handle: String(handle || '').toLowerCase() });
+  if (error) {
+    if (teamRpcMissing(error)) { teamsReady = false; throw new Error(TEAM_SETUP); }
+    throw error;
+  }
+  if (!data?.team) return null;
+  let pubs = [];
+  if (data.pubs?.length) {
+    const res = await pubQuery((cols) => client.from('publications').select(cols).in('id', data.pubs)
+      .eq('status', 'published').order('created_at', { ascending: false }));
+    if (res.error) throw res.error;
+    pubs = await withPrivateUrls(res.data.filter((r) => (r.visibility || 'public') === 'public').map(normalize));
+  }
+  return { team: data.team, pubs };
+}
+
+/** Statistics for a team (same shape as getStats). pubId limits it to one team book. */
+export async function teamStats(teamId, pubId = null, days = 30) {
+  await init();
+  const { data, error } = await client.rpc('team_stats', { t: teamId, pub_id: pubId, days });
+  if (error) {
+    if (teamRpcMissing(error)) { teamsReady = false; throw new Error(TEAM_SETUP); }
+    throw error;
+  }
+  return data;
+}
+
 // ------------------------------------------------------------------ sales (0011_sales.sql)
 const SALE_SETUP = 'Selling needs the 0011_sales.sql database update and the Stripe functions. See SETUP-SUPABASE.md.';
 // The site address the Stripe functions allow (a trailing index.html is dropped).
@@ -1064,13 +1242,35 @@ export async function startCheckout(pubId) {
 // ------------------------------------------------------------------ plan billing (0013_billing.sql)
 const BILLING_SETUP = 'Plan billing is not set up yet. See SETUP-SUPABASE.md, Plan billing.';
 
-/** Sends the signed-in user to Stripe Checkout for the Starter or Pro plan (interval: 'month' or 'year'). */
-export async function startPlanCheckout(plan, interval) {
-  const out = await callFunction('pw-billing', { action: 'checkout', plan, interval, site: siteBase() }, BILLING_SETUP);
+/**
+ * Sends the signed-in user to Stripe Checkout for the Starter, Pro or Team plan (interval: 'month'
+ * or 'year'). A Team also needs `members`, 5 to 25 (the server checks it and works out the price).
+ */
+export async function startPlanCheckout(plan, interval, members = null) {
+  const out = await callFunction('pw-billing', { action: 'checkout', plan, interval, members, site: siteBase() }, BILLING_SETUP);
   // Remembered so the Plan page knows which plan to wait for when Stripe sends the buyer back.
   try { sessionStorage.setItem('pw:plan-want', plan); } catch { /* storage blocked */ }
   location.assign(out.url);
   return { redirecting: true };
+}
+
+/**
+ * Changes how many members a paying Team has (5 to 25). The extra members are charged pro rata at
+ * once; removed ones are credited. Resolves { seats, total_cents, interval }; the database follows
+ * within a few seconds (billingStatus().seats).
+ */
+export const changeTeamMembers = (members) => callFunction('pw-billing', { action: 'seats', members, site: siteBase() }, BILLING_SETUP);
+
+let teamBillingOk = null;
+/** Whether 0018_team_billing.sql has been run (the Pricing page shows Contact us for Team until it has). */
+export function teamBillingReady() {
+  teamBillingOk ||= (async () => {
+    await init();
+    const { data, error } = await client.rpc('billing_team_ready');
+    if (error) { if (!fnMissing(error)) console.warn('Could not check Team billing', error); return false; }
+    return data === true;
+  })().catch(() => false);
+  return teamBillingOk;
 }
 
 /** Sends the signed-in user to the Stripe billing portal (card, invoices, cancel). */
@@ -1082,7 +1282,9 @@ export async function openBillingPortal() {
 
 /**
  * The signed-in user's own billing state: { plan, sub_plan, interval, status, current_period_end,
- * cancel_at_period_end, has_subscription }. Null when 0013_billing.sql has not been run.
+ * cancel_at_period_end, has_subscription, seats, seats_used }. Null when 0013_billing.sql has not been run.
+ * seats is what a Team subscription pays for (null for other plans); seats_used is members plus pending
+ * invitations. Both need 0018_team_billing.sql.
  */
 export async function billingStatus() {
   await init();
@@ -1209,6 +1411,7 @@ export async function getBranding(owner) {
 export async function setPrice(pub, { price = null, currency = 'usd', previewPages = 3 } = {}) {
   await init();
   if (!session || session.user.id !== pub.owner) throw new Error('Only the publisher can set a price.');
+  if (pub.teamId) throw new Error('Team books cannot be sold yet. Move it out of the team first.');
   if (!salesReady) throw new Error(SALE_SETUP);
   if (price != null && pub.visibility !== 'public') throw new Error('Publications for sale must be public.');
   const row = { price_cents: price, currency, preview_pages: previewPages };
@@ -1357,7 +1560,7 @@ export async function getDeletionCheck() {
   if (!session) throw new Error('Sign in first.');
   const { data, error } = await client.rpc('my_deletion_blockers');
   if (error) {
-    if (fnMissing(error)) return { ready: false, subscription: null, buyers: 0, seller: false };
+    if (fnMissing(error)) return { ready: false, subscription: null, buyers: 0, seller: false, teamMembers: 0 };
     throw error;
   }
   const bill = await billingStatus().catch(() => null);
@@ -1367,6 +1570,8 @@ export async function getDeletionCheck() {
     subscription: data?.subscription_status || billSub,
     buyers: Number(data?.books_with_buyers) || 0,
     seller: !!data?.seller_connected,
+    // Other people on a team the user owns (0017); deleting would end the team's access to its files.
+    teamMembers: Number(data?.team_members_other) || 0,
   };
 }
 
@@ -1402,6 +1607,14 @@ export async function deleteMyAccount(onProgress = () => {}) {
   if (!check.ready) throw new Error(DELETE_SETUP);
   if (check.subscription) throw new Error('Your plan subscription is still running. Cancel it under Manage billing first.');
   if (check.buyers) throw new Error('People have bought some of your publications, so your account cannot be deleted here. Contact reupd.business@gmail.com.');
+  // Checked before any file is removed: the owner's folder holds the team's files.
+  if (check.teamMembers) throw new Error('Your team still has other members. Remove your team members or dissolve the team first (Dashboard, Team).');
+  // Close the window where someone accepts an invitation while the files are being deleted:
+  // pending invitations of the user's own team go first, then the member count is checked again.
+  if ((await myTeamRoles(true)).some((r) => r.role === 'owner')) {
+    for (const inv of await listTeamInvites((await myTeamRoles()).find((r) => r.role === 'owner').team_id).catch(() => [])) await cancelInvite(inv.id).catch(() => {});
+    if ((await getDeletionCheck()).teamMembers) throw new Error('Your team still has other members. Remove your team members or dissolve the team first (Dashboard, Team).');
+  }
   const pubs = await myPubs();
   for (let i = 0; i < pubs.length; i++) {
     onProgress(`Deleting publication ${i + 1} of ${pubs.length}`);

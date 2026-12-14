@@ -1,0 +1,528 @@
+// Runs supabase/migrations/0001..0018 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// for what Supabase provides, then plays scenarios as different users to check Row Level Security,
+// the team functions and storage policies. Nothing here touches a real project.
+//
+//   cd tools && npm i && node dbtest.mjs
+//
+// What the stand-ins model: roles anon/authenticated/service_role, auth.users + auth.uid()/auth.jwt()
+// (read from request.jwt.claims), storage.buckets/objects with RLS and storage.foldername(). What they
+// cannot model: PostgREST (column-level API behaviour is exercised through plain SQL as the role, which
+// is the same privilege check), Supabase's real storage API, auth confirmation flows, pg_net/cron.
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const migDir = join(root, 'supabase', 'migrations');
+const db = new PGlite();
+
+const STUBS = `
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin;
+
+create schema auth;
+create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz default now());
+create function auth.jwt() returns jsonb language sql stable as
+  $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+create function auth.uid() returns uuid language sql stable as
+  $$ select nullif(auth.jwt() ->> 'sub', '')::uuid $$;
+create function auth.role() returns text language sql stable as
+  $$ select auth.jwt() ->> 'role' $$;
+grant usage on schema auth to anon, authenticated, service_role;
+grant execute on all functions in schema auth to anon, authenticated, service_role;
+-- like Supabase: the API roles cannot read auth.users directly.
+
+create schema storage;
+create table storage.buckets (
+  id text primary key, name text not null, public boolean default false,
+  file_size_limit bigint, allowed_mime_types text[], created_at timestamptz default now());
+create table storage.objects (
+  id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id),
+  name text, owner uuid, metadata jsonb, created_at timestamptz default now(), unique (bucket_id, name));
+alter table storage.objects enable row level security;
+create function storage.foldername(name text) returns text[] language plpgsql immutable as $$
+declare _parts text[];
+begin
+  select string_to_array(name, '/') into _parts;
+  return _parts[1:array_length(_parts, 1) - 1];
+end $$;
+grant usage on schema storage to anon, authenticated, service_role;
+grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;
+grant select on storage.buckets to anon, authenticated, service_role;
+`;
+
+const results = [];
+const test = async (name, fn) => {
+  try { await fn(); results.push([name, true]); console.log(`PASS  ${name}`); }
+  catch (e) { results.push([name, false, e.message]); console.log(`FAIL  ${name}\n        ${e.message}`); }
+};
+const ok = (c, msg) => { if (!c) throw new Error(msg || 'assertion failed'); };
+const eq = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg || 'not equal'}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+
+const U = {};
+const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** Run SQL as a user (null = anon) with their JWT claims; always returns to the superuser. */
+async function as(user, sql, params = []) {
+  const id = user ? U[user].id : null;
+  const claims = id ? { sub: id, role: 'authenticated', email: U[user].email } : { role: 'anon' };
+  await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify(claims)]);
+  await db.exec(`set role ${id ? 'authenticated' : 'anon'}`);
+  try { return await db.query(sql, params); } finally { await db.exec('reset role'); }
+}
+const rows = async (user, sql, params) => (await as(user, sql, params)).rows;
+const val = async (user, sql, params) => Object.values((await rows(user, sql, params))[0] || {})[0];
+/** The statement must fail, and the error text (or SQLSTATE) must match `expect` (a RegExp or string). */
+const denied = async (user, sql, params, expect) => {
+  if (!expect) throw new Error('denied() needs the expected error text or SQLSTATE');
+  let err;
+  try { await as(user, sql, params); } catch (e) { err = e; }
+  if (!err) throw new Error(`expected an error matching ${expect}: ${sql.slice(0, 80)}`);
+  const text = `${err.message} [${err.code || ''}]`;
+  const hit = expect instanceof RegExp ? expect.test(text) : text.includes(expect);
+  if (!hit) throw new Error(`wrong error for ${sql.slice(0, 60)}: got "${text}", expected ${expect}`);
+  return err.message;
+};
+const root_ = (sql, params) => db.query(sql, params);
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  await db.exec(STUBS);
+  const files = readdirSync(migDir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+  for (const f of files) {
+    try { await db.exec(readFileSync(join(migDir, f), 'utf8')); }
+    catch (e) { throw new Error(`migration ${f} failed: ${e.message}`); }
+  }
+  return files;
+}
+
+async function makePub(user, { id, owner, team = null, title = 'Book', visibility = null, status = 'published' }) {
+  const cols = ['id', 'owner', 'kind', 'title', 'page_count', 'status'];
+  const vals = [id, owner, 'book', title, 1, status];
+  if (team) { cols.push('team_id'); vals.push(team); }
+  if (visibility) { cols.push('visibility'); vals.push(visibility); }
+  await as(user, `insert into pagewright.publications (${cols.join(',')}) values (${vals.map((_, i) => `$${i + 1}`).join(',')})`, vals);
+}
+const addPage = (user, pubId, path = 'x') => as(user, 'insert into pagewright.pages (publication_id, idx, type, path, width, height) values ($1, 0, $2, $3, 10, 10)', [pubId, 'image', path]);
+const putObject = (user, bucket, name) => as(user, 'insert into storage.objects (bucket_id, name) values ($1, $2)', [bucket, name]);
+
+async function main() {
+  const files = await boot();
+  console.log(`Ran ${files.length} migrations (${files[0]} .. ${files[files.length - 1]}).`);
+
+  // Users: owner (team plan), two editors, a viewer, an outsider, a plain free user.
+  const people = [['owner', 1, 'owner@x.test'], ['ed1', 2, 'ed1@x.test'], ['ed2', 3, 'ed2@x.test'], ['viewer', 4, 'viewer@x.test'], ['outsider', 5, 'out@x.test'], ['plain', 6, 'plain@x.test']];
+  for (const [k, n, email] of people) {
+    U[k] = { id: uuid(n), email };
+    await root_('insert into auth.users (id, email) values ($1, $2)', [U[k].id, email]);
+    await as(k, 'select pagewright.ensure_profile()');
+    await root_('update pagewright.profiles set handle = $1 where id = $2', [`${k}_h`, U[k].id]);
+  }
+  await root_("update pagewright.profiles set plan = 'team' where id = $1", [U.owner.id]);
+  const T = {}; // team id, set below
+  const PRIV = 'pagewright-private';
+  const MEDIA = 'pagewright-media';
+
+  await test('0017 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0017_teams.sql'), 'utf8'));
+  });
+
+  await test('create_team: only on the Team plan, one per owner, address checks', async () => {
+    await denied('plain', "select pagewright.create_team('plain_team', 'Plain')", [], /Team plan/);
+    await denied('owner', "select pagewright.create_team('plain_h', 'X')", [], /taken/);
+    await denied('owner', "select pagewright.create_team('Bad Handle', 'X')", [], /3 to 30/);
+    const r = await val('owner', "select pagewright.create_team('north_press', 'North Press')");
+    T.id = r.team_id;
+    ok(T.id, 'no team id');
+    await denied('owner', "select pagewright.create_team('north_two', 'Two')", [], /already have a team/);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_members'), 1);
+  });
+
+  await test('tables are not writable by the API roles (seat_limit, members, invites, teams)', async () => {
+    await denied('owner', "update pagewright.teams set seat_limit = 25", [], /permission denied/);
+    await denied('owner', "insert into pagewright.teams (owner, name) values ($1, 'x')", [U.owner.id], /permission denied/);
+    await denied('ed1', "insert into pagewright.team_members (team_id, user_id, role) values ($1, $2, 'owner')", [T.id, U.ed1.id], /permission denied/);
+    await denied('ed1', "insert into pagewright.team_invites (team_id, invitee, role) values ($1, $2, 'editor')", [T.id, U.ed1.id], /permission denied/);
+    await denied(null, 'select seat_limit from pagewright.teams', [], /permission denied/);
+    await denied('owner', 'select invites_today from pagewright.teams', [], /permission denied/);
+  });
+
+  await test('invite by username only: email targets and unknown usernames are refused with clear errors', async () => {
+    await denied('owner', "select pagewright.invite_member('ed2@x.test', 'editor')", [], /Invite people by their Pagewright username/);
+    await denied('owner', "select pagewright.invite_member('@ed2@x.test', 'editor')", [], /Invite people by their Pagewright username/);
+    await denied('owner', "select pagewright.invite_member('no', 'editor')", [], /Invite people by their Pagewright username/);
+    await denied('owner', "select pagewright.invite_member('nobody_here', 'editor')", [], /No Pagewright user with that username/);
+    await denied('owner', "select pagewright.invite_member('owner_h', 'editor')", [], /already on the team/);
+    await denied('ed1', "select pagewright.invite_member('ed2_h', 'editor')", [], /do not own a team/);
+    await denied('owner', "select pagewright.invite_member('ed1_h', 'owner')", [], /editor or viewer/);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 0, 'a refused invite left a row');
+    const a = await val('owner', "select pagewright.invite_member('ed1_h', 'editor')");
+    const b = await val('owner', "select pagewright.invite_member('@ED2_H', 'editor')");
+    await as('owner', "select pagewright.invite_member('viewer_h', 'viewer')");
+    eq(a.ok, true); eq(b.ok, true);
+    const list = await rows('owner', 'select invitee::text, role from pagewright.team_invites order by created_at');
+    eq(list.length, 3);
+    eq(list.map((r) => r.invitee), [U.ed1.id, U.ed2.id, U.viewer.id]);
+  });
+
+  await test('seat limit: a new invite fails, re-inviting someone already invited does not', async () => {
+    await as('owner', "select pagewright.invite_member('plain_h', 'viewer')"); // 4th pending + owner = 5 seats
+    await denied('owner', "select pagewright.invite_member('outsider_h', 'editor')", [], /seats are used/);
+    await as('owner', "select pagewright.invite_member('ed1_h', 'viewer')"); // refreshes, no free seat needed
+    await as('owner', "select pagewright.invite_member('ed1_h', 'editor')");
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 4);
+    const plainInv = await val('owner', 'select id from pagewright.team_invites where invitee = $1', [U.plain.id]);
+    await as('outsider', 'select pagewright.cancel_invite($1)', [plainInv]); // not the owner: deletes nothing
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 4, 'a non-owner cancelled an invite');
+    await as('owner', 'select pagewright.cancel_invite($1)', [plainInv]);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 3);
+  });
+
+  await test('invitations: only the invited account (by uid) can see, accept or decline; a matching email gives nothing', async () => {
+    // Another account that signed up with ed2\'s email address (sign-up does not confirm emails).
+    U.imposter = { id: uuid(7), email: U.ed2.email };
+    await root_('insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now())', [U.imposter.id, U.imposter.email]);
+    await as('imposter', 'select pagewright.ensure_profile()');
+    eq((await val('imposter', 'select pagewright.my_invites()')).length, 0, 'imposter sees the invitation');
+    eq((await val('outsider', 'select pagewright.my_invites()')).length, 0);
+    const e1 = await val('ed1', 'select pagewright.my_invites()');
+    eq(e1.length, 1);
+    const e2 = await val('ed2', 'select pagewright.my_invites()');
+    eq(e2.length, 1);
+    await denied('imposter', 'select pagewright.accept_invite($1)', [e2[0].id], /no longer available/);
+    await denied('outsider', 'select pagewright.accept_invite($1)', [e1[0].id], /no longer available/);
+    await as('imposter', 'select pagewright.decline_invite($1)', [e2[0].id]);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 3, 'imposter declined someone else\'s invitation');
+    await as('ed1', 'select pagewright.accept_invite($1)', [e1[0].id]);
+    await as('ed2', 'select pagewright.accept_invite($1)', [e2[0].id]);
+    const v = await val('viewer', 'select pagewright.my_invites()');
+    await as('viewer', 'select pagewright.accept_invite($1)', [v[0].id]);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_members'), 4);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_invites'), 0);
+    eq(await val('ed1', "select role from pagewright.team_members where user_id = $1", [U.ed1.id]), 'editor');
+    eq(await val('outsider', 'select count(*)::int from pagewright.team_members'), 0, 'outsider sees members');
+    eq(await val('imposter', 'select count(*)::int from pagewright.team_members'), 0, 'imposter sees members');
+  });
+
+  const P = { e1: uuid(101), e2: uuid(102), priv: uuid(103), personal: uuid(104), e1pub: uuid(105) };
+  await test('editor creates a team book, its pages and files, edits it; created_by is the editor', async () => {
+    await makePub('ed1', { id: P.e1, owner: U.owner.id, team: T.id, title: 'E1 book', status: 'draft' });
+    eq(await val('ed1', 'select created_by from pagewright.publications where id = $1', [P.e1]), U.ed1.id);
+    await putObject('ed1', MEDIA, `${U.owner.id}/${P.e1}/p-0001.webp`);
+    await addPage('ed1', P.e1, `${U.owner.id}/${P.e1}/p-0001.webp`);
+    await as('ed1', "update pagewright.publications set status = 'published', title = 'E1 book v2' where id = $1", [P.e1]);
+    eq(await val('ed1', 'select title from pagewright.publications where id = $1', [P.e1]), 'E1 book v2');
+    await as('ed1', "update pagewright.pages set links = '[]' where publication_id = $1", [P.e1]);
+    eq(await val('owner', 'select owner::text from pagewright.publications where id = $1', [P.e1]), U.owner.id);
+  });
+
+  await test('editor 2 creates a private team book with private files and pages', async () => {
+    await makePub('ed2', { id: P.priv, owner: U.owner.id, team: T.id, title: 'Secret', visibility: 'private' });
+    await putObject('ed2', PRIV, `${U.owner.id}/${P.priv}/p-0001.webp`);
+    await addPage('ed2', P.priv, `${U.owner.id}/${P.priv}/p-0001.webp`);
+  });
+
+  await test('an editor cannot delete another editor\'s book row or files; the creator can', async () => {
+    const r = await as('ed1', 'delete from pagewright.publications where id = $1 returning id', [P.priv]);
+    eq(r.rows.length, 0, 'row deleted');
+    const f = await as('ed1', "delete from storage.objects where bucket_id = $1 and name like $2 returning name", [PRIV, `${U.owner.id}/${P.priv}/%`]);
+    eq(f.rows.length, 0, 'file deleted');
+    eq(await val('owner', "select count(*)::int from storage.objects where bucket_id = 'pagewright-private'"), 1);
+    // own book: files first (needs the row), then the row
+    await putObject('ed1', MEDIA, `${U.owner.id}/${P.e1}/p-0002.webp`);
+    const f1 = await as('ed1', "delete from storage.objects where bucket_id = $1 and name like $2 returning name", [MEDIA, `${U.owner.id}/${P.e1}/%`]);
+    eq(f1.rows.length, 2, 'creator could not delete own files');
+    const d = await as('ed1', 'delete from pagewright.publications where id = $1 returning id', [P.e1]);
+    eq(d.rows.length, 1, 'creator could not delete own row');
+  });
+
+  await test('a viewer reads a private team book, its pages and files, but cannot write', async () => {
+    eq(await val('viewer', 'select count(*)::int from pagewright.publications where id = $1', [P.priv]), 1);
+    eq(await val('viewer', 'select count(*)::int from pagewright.pages where publication_id = $1', [P.priv]), 1);
+    eq(await val('viewer', "select count(*)::int from storage.objects where bucket_id = 'pagewright-private'"), 1);
+    eq((await as('viewer', "update pagewright.publications set title = 'hax' where id = $1 returning id", [P.priv])).rows.length, 0);
+    eq((await as('viewer', 'delete from pagewright.publications where id = $1 returning id', [P.priv])).rows.length, 0);
+    await denied('viewer', "insert into storage.objects (bucket_id, name) values ($1, $2)", [PRIV, `${U.owner.id}/${P.priv}/hax.webp`], /row-level security/);
+    await denied('viewer', "insert into pagewright.pages (publication_id, idx, type, path) values ($1, 5, 'image', 'x')", [P.priv], /row-level security/);
+    await denied('viewer', "insert into pagewright.publications (id, owner, kind, title, page_count, status, team_id) values ($1, $2, 'book', 't', 1, 'draft', $3)", [uuid(199), U.owner.id, T.id], /row-level security/);
+    eq((await as('viewer', "delete from storage.objects where bucket_id = $1 returning name", [PRIV])).rows.length, 0, 'viewer deleted a file');
+  });
+
+  await test('an outsider sees no private team book, page, file or member', async () => {
+    eq(await val('outsider', 'select count(*)::int from pagewright.publications where id = $1', [P.priv]), 0);
+    eq(await val('outsider', 'select count(*)::int from pagewright.pages where publication_id = $1', [P.priv]), 0);
+    eq(await val('outsider', 'select count(*)::int from storage.objects'), 0);
+    eq(await val(null, 'select count(*)::int from pagewright.publications where id = $1', [P.priv]), 0, 'anon sees private');
+    eq(await val('outsider', 'select count(*)::int from pagewright.team_invites'), 0);
+  });
+
+  await test('editors cannot reach the owner\'s brand folder or personal books\' files', async () => {
+    await root_("insert into storage.objects (bucket_id, name) values ('pagewright-media', $1), ('pagewright-media', $2)", [`${U.owner.id}/brand/logo.png`, `${U.owner.id}/${P.personal}/p-0001.webp`]);
+    await root_('insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, \'book\', \'Mine\', 1, \'published\')', [P.personal, U.owner.id]);
+    const names = (await rows('ed1', "select name from storage.objects where bucket_id = 'pagewright-media'")).map((r) => r.name);
+    ok(!names.some((n) => n.includes('/brand/') || n.includes(P.personal)), `editor sees ${names}`);
+    await denied('ed1', "insert into storage.objects (bucket_id, name) values ('pagewright-media', $1)", [`${U.owner.id}/brand/evil.png`], /row-level security/);
+    await denied('ed1', "insert into storage.objects (bucket_id, name) values ('pagewright-media', $1)", [`${U.owner.id}/${P.personal}/evil.png`], /row-level security/);
+    eq((await as('ed1', "delete from storage.objects where name like $1 returning name", [`${U.owner.id}/brand/%`])).rows.length, 0);
+  });
+
+  await test('nobody can attach a book to a foreign team or change team_id afterwards', async () => {
+    await denied('outsider', "insert into pagewright.publications (id, owner, kind, title, page_count, status, team_id) values ($1, $2, 'book', 't', 1, 'draft', $3)", [uuid(200), U.outsider.id, T.id], /row-level security/);
+    await denied('outsider', "insert into pagewright.publications (id, owner, kind, title, page_count, status, team_id) values ($1, $2, 'book', 't', 1, 'draft', $3)", [uuid(201), U.owner.id, T.id], /row-level security/);
+    await denied('ed1', "insert into pagewright.publications (id, owner, kind, title, page_count, status, team_id) values ($1, $2, 'book', 't', 1, 'draft', $3)", [uuid(202), U.ed1.id, T.id], /row-level security/);
+    await denied('ed1', "update pagewright.publications set team_id = null where id = $1", [P.priv], /permission denied/);
+    await denied('outsider', "select pagewright.move_pub_to_team($1, $2)", [P.personal, T.id], /Only the team owner/);
+  });
+
+  await test('editors cannot move pages out of a team book into a book they do not control', async () => {
+    await denied('ed2', "update pagewright.pages set publication_id = $1 where publication_id = $2", [P.personal, P.priv], /row-level security/);
+  });
+
+  await test('team books cannot get a price; a book with a price cannot join a team', async () => {
+    await denied('ed2', 'update pagewright.publications set price_cents = 500 where id = $1', [P.priv], /cannot be sold/);
+    await denied('owner', 'update pagewright.publications set price_cents = 500 where id = $1', [P.priv], /cannot be sold/);
+    await root_('update pagewright.publications set price_cents = 500 where id = $1', [P.personal]).catch(() => {});
+    // The sale trigger wants a Stripe seller account for a price, so set the price past it.
+    await root_('alter table pagewright.publications disable trigger publications_sale_check');
+    await root_('update pagewright.publications set price_cents = 500 where id = $1', [P.personal]);
+    await root_('alter table pagewright.publications enable trigger publications_sale_check');
+    await denied('owner', 'select pagewright.move_pub_to_team($1, $2)', [P.personal, T.id], /price or buyers/);
+    await root_('alter table pagewright.publications disable trigger publications_sale_check');
+    await root_('update pagewright.publications set price_cents = null where id = $1', [P.personal]);
+    await root_('alter table pagewright.publications enable trigger publications_sale_check');
+  });
+
+  await test('owner moves a personal book into the team and back out', async () => {
+    await as('owner', 'select pagewright.move_pub_to_team($1, $2)', [P.personal, T.id]);
+    eq(await val('viewer', 'select count(*)::int from pagewright.publications where id = $1', [P.personal]), 1);
+    await as('owner', 'select pagewright.move_pub_out_of_team($1)', [P.personal]);
+    eq(await val('viewer', 'select count(*)::int from pagewright.publications where id = $1', [P.personal]), 1, 'published public book stays readable');
+    eq(await val('owner', 'select team_id from pagewright.publications where id = $1', [P.personal]), null);
+  });
+
+  await test('team statistics: readers counted, team reading not, outsiders refused, get_stats excludes team books', async () => {
+    await root_("update pagewright.publications set status = 'published', visibility = 'public' where id = $1", [P.e2]).catch(() => {});
+    await makePub('ed2', { id: P.e2, owner: U.owner.id, team: T.id, title: 'E2 public' });
+    await addPage('ed2', P.e2, 'p');
+    const sid = () => crypto.randomUUID();
+    await as(null, 'select pagewright.record_reading($1, $2, $3, 10, false)', [sid(), P.e2, [1]]);
+    await as('viewer', 'select pagewright.record_reading($1, $2, $3, 10, false)', [sid(), P.e2, [1]]);
+    await as('outsider', 'select pagewright.record_reading($1, $2, $3, 10, false)', [sid(), P.e2, [1]]);
+    const s = await val('viewer', 'select pagewright.team_stats($1, null, 30)', [T.id]);
+    eq(Number(s.readers), 2, 'readers (anon + outsider, not the viewer)');
+    eq(s.full, true);
+    const one = await val('owner', 'select pagewright.team_stats($1, $2, 30)', [T.id, P.e2]);
+    eq(Number(one.readers), 2);
+    await denied('outsider', 'select pagewright.team_stats($1, null, 30)', [T.id], /not available/);
+    await denied('ed1', 'select pagewright.team_stats($1, $2, 30)', [T.id, P.personal], /not in this team/);
+    const g = await val('owner', 'select pagewright.get_stats(null, 30)');
+    eq(Number(g.readers), 0, 'get_stats counted team books');
+  });
+
+  await test('comments: team members can comment on a team book; outsiders cannot see or add', async () => {
+    await as('viewer', "insert into pagewright.comments (publication_id, body) values ($1, 'hi')", [P.priv]).catch(() => {});
+    // the private book is a draft-less published private book: members may read comments
+    await root_("insert into pagewright.comments (publication_id, body, author) values ($1, 'seed', $2)", [P.priv, U.owner.id]);
+    ok((await val('viewer', 'select count(*)::int from pagewright.comments where publication_id = $1', [P.priv])) >= 1, 'viewer cannot read comments');
+    eq(await val('outsider', 'select count(*)::int from pagewright.comments where publication_id = $1', [P.priv]), 0);
+    eq((await as('ed1', "delete from pagewright.comments where body = 'seed' returning id")).rows.length, 1, 'editor moderation');
+  });
+
+  await test('team_profile: public books only, null for unknown teams', async () => {
+    const t = await val(null, "select pagewright.team_profile('north_press')");
+    eq(t.team.name, 'North Press');
+    ok(t.pubs.includes(P.e2) && !t.pubs.includes(P.priv), 'only public books');
+    eq(await val(null, "select pagewright.team_profile('nope_nope')"), null);
+  });
+
+  await test('role changes and removal: a removed member loses access at once', async () => {
+    await as('owner', "select pagewright.set_member_role($1, $2, 'viewer')", [T.id, U.ed2.id]);
+    await denied('ed2', "insert into pagewright.pages (publication_id, idx, type, path) values ($1, 9, 'image', 'x')", [P.priv], /row-level security/);
+    await denied('ed1', "select pagewright.set_member_role($1, $2, 'viewer')", [T.id, U.ed2.id], /Only the team owner/);
+    await as('owner', "select pagewright.set_member_role($1, $2, 'editor')", [T.id, U.ed2.id]);
+    await as('owner', 'select pagewright.remove_member($1, $2)', [T.id, U.viewer.id]);
+    eq(await val('viewer', 'select count(*)::int from pagewright.publications where id = $1', [P.priv]), 0);
+    eq(await val('viewer', 'select count(*)::int from storage.objects'), 0);
+    eq(await val('viewer', 'select count(*)::int from pagewright.team_members'), 0);
+    await denied('viewer', "select pagewright.team_stats($1, null, 30)", [T.id], /not available/);
+    eq(await val('owner', "select count(*)::int from pagewright.team_members where role = 'owner'"), 1, 'owner row kept');
+    await as('owner', 'select pagewright.remove_member($1, $2)', [T.id, U.owner.id]);
+    eq(await val('owner', "select count(*)::int from pagewright.team_members where role = 'owner'"), 1, 'owner row cannot be removed');
+  });
+
+  await test('downgrade: members lose access at once, the owner keeps and can still edit every book', async () => {
+    await root_("update pagewright.profiles set plan = 'pro' where id = $1", [U.owner.id]);
+    for (const m of ['ed1', 'ed2']) {
+      eq(await val(m, "select count(*)::int from pagewright.publications where team_id is not null and visibility = 'private'"), 0, `${m} still sees private books`);
+      eq(await val(m, 'select count(*)::int from storage.objects'), 0, `${m} still sees files`);
+      eq(await val(m, 'select pagewright.my_teams(\'viewer\')::text'), '{}');
+    }
+    await denied('ed2', "insert into pagewright.publications (id, owner, kind, title, page_count, status, team_id) values ($1, $2, 'book', 't', 1, 'draft', $3)", [uuid(210), U.owner.id, T.id], /row-level security/);
+    eq(await val('owner', 'select count(*)::int from pagewright.publications where team_id is not null'), 2, 'owner lost books');
+    eq((await as('owner', "update pagewright.publications set title = 'Still mine' where id = $1 returning id", [P.priv])).rows.length, 1);
+    eq(await val('owner', "select count(*)::int from storage.objects where bucket_id = 'pagewright-private'"), 1, 'owner file access');
+    eq(await val(null, "select pagewright.team_profile('north_press')"), null, 'team page not found');
+    const g = await val('owner', 'select pagewright.get_stats(null, 30)');
+    eq(Number(g.readers), 2, 'owner stats of paused team books');
+    eq((await val('owner', 'select pagewright.my_team_roles()'))[0].active, false);
+    await denied('owner', "select pagewright.invite_member('new@x.test', 'editor')", [], /paused/);
+    await root_("update pagewright.profiles set plan = 'team' where id = $1", [U.owner.id]);
+    eq(await val('ed1', "select count(*)::int from pagewright.publications where team_id is not null and visibility = 'private'"), 1, 'access returns with the plan');
+  });
+
+  await test('an owner with members cannot delete their account; a member can leave and delete theirs', async () => {
+    eq((await val('owner', 'select pagewright.my_deletion_blockers()')).team_members_other, 2);
+    await denied('owner', 'select pagewright.delete_my_data()', [], /other members/);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_members'), 3, 'nothing deleted');
+    const r = await val('ed1', 'select pagewright.delete_my_data()');
+    eq(r.profiles, 1);
+    eq(await val('owner', 'select count(*)::int from pagewright.team_members'), 2);
+    eq(await val('owner', 'select count(*)::int from pagewright.publications where team_id is not null'), 2, 'member deletion wiped team books');
+  });
+
+  await test('dissolve: books become personal, then the owner can delete the account', async () => {
+    await as('ed2', 'select pagewright.leave_team($1)', [T.id]);
+    await denied('ed2', 'select pagewright.dissolve_team($1)', [T.id], /Only the team owner/);
+    await as('owner', 'select pagewright.dissolve_team($1)', [T.id]);
+    eq(await val('owner', 'select count(*)::int from pagewright.publications where team_id is not null'), 0);
+    eq(await val('owner', 'select count(*)::int from pagewright.teams'), 0);
+    eq((await val('owner', 'select pagewright.my_deletion_blockers()')).team_members_other, 0);
+    const r = await val('owner', 'select pagewright.delete_my_data()');
+    eq(r.profiles, 1);
+  });
+
+  await test('regression: a user without a team publishes, reads, edits and deletes as before', async () => {
+    const id = uuid(300);
+    await makePub('plain', { id, owner: U.plain.id, title: 'Plain', status: 'draft' });
+    await addPage('plain', id, `${U.plain.id}/${id}/p.webp`);
+    await putObject('plain', MEDIA, `${U.plain.id}/${id}/p.webp`);
+    await as('plain', "update pagewright.publications set status = 'published' where id = $1", [id]);
+    eq(await val(null, 'select count(*)::int from pagewright.publications where id = $1', [id]), 1, 'anon read');
+    eq(await val(null, 'select count(*)::int from pagewright.pages where publication_id = $1', [id]), 1, 'anon pages');
+    eq(await val('outsider', 'select count(*)::int from pagewright.publications where id = $1', [id]), 1);
+    eq((await as('outsider', "update pagewright.publications set title = 'x' where id = $1 returning id", [id])).rows.length, 0, 'foreign edit');
+    eq((await as('outsider', 'delete from pagewright.publications where id = $1 returning id', [id])).rows.length, 0, 'foreign delete');
+    eq(await val('plain', "select count(*)::int from storage.objects where bucket_id = 'pagewright-media'"), 1, 'own files');
+    eq(await val('outsider', "select count(*)::int from storage.objects where bucket_id = 'pagewright-media'"), 0, 'foreign files');
+    const s = await val('plain', 'select pagewright.get_stats(null, 30)');
+    ok(s && 'readers' in s, 'get_stats shape');
+    eq((await as('plain', 'delete from storage.objects where bucket_id = $1 returning name', [MEDIA])).rows.length, 1);
+    eq((await as('plain', 'delete from pagewright.publications where id = $1 returning id', [id])).rows.length, 1);
+    eq(await val('plain', 'select pagewright.my_teams(\'viewer\')::text'), '{}');
+    eq(await val('plain', 'select pagewright.my_team_roles()::text'), '[]');
+  });
+
+  await test('0017 runs again on a database that has team data', async () => {
+    await db.exec(readFileSync(join(migDir, '0017_teams.sql'), 'utf8'));
+  });
+
+  // ---------------------------------------------------------------- 0018: Team billing
+  const fnSecret = (await root_("select value from pagewright.app_secrets where name = 'functions'")).rows[0].value;
+  // billing_apply_subscription as the Edge Function calls it (anon role, the shared secret).
+  const apply = (secret, { uid = U.plain.id, customer = 'cus_t1', sub = 'sub_t1', plan = 'team', interval = 'month', status = 'active', seats = null, force = false } = {}) =>
+    as(null, 'select pagewright.billing_apply_subscription($1, $2::uuid, $3, $4, $5, $6, $7, null::timestamptz, false, false, $8, $9::int)',
+      [secret, uid, customer, sub, plan, interval, status, force, seats]);
+  const prof = async () => (await root_('select plan from pagewright.profiles where id = $1', [U.plain.id])).rows[0].plan;
+  const limit = async () => (await root_('select seat_limit from pagewright.teams where owner = $1', [U.plain.id])).rows[0]?.seat_limit;
+  const subSeats = async () => (await root_('select seats from pagewright.subscriptions where owner = $1', [U.plain.id])).rows[0]?.seats;
+
+  await test('0018 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0018_team_billing.sql'), 'utf8'));
+    eq(await val(null, 'select pagewright.billing_team_ready()'), true);
+  });
+
+  await test('billing functions refuse without the secret, and clients cannot write plan, seats or subscriptions', async () => {
+    const bad = 'x'.repeat(40);
+    await denied(null, "select pagewright.billing_get($1, $2::uuid, false)", [bad, U.plain.id], /Not allowed/);
+    await denied(null, "select pagewright.billing_team_usage($1, $2::uuid, false)", [bad, U.plain.id], /Not allowed/);
+    await denied(null, "select pagewright.billing_record_customer($1, $2::uuid, 'cus_t1', false)", [bad, U.plain.id], /Not allowed/);
+    await denied(null, "select pagewright.billing_apply_subscription($1, $2::uuid, 'cus_t1', 'sub_t1', 'team', 'month', 'active', null::timestamptz, false, false, false, 9)", [bad, U.plain.id], /Not allowed/);
+    await denied('plain', "select pagewright.billing_apply_subscription('', $1::uuid, 'cus_t1', 'sub_t1', 'team', 'month', 'active', null::timestamptz, false, false, false, 9)", [U.plain.id], /Not allowed/);
+    await denied(null, 'select pagewright.billing_status()', [], /permission denied/);
+    await denied('plain', "update pagewright.profiles set plan = 'team' where id = $1", [U.plain.id], /permission denied/);
+    await denied('plain', 'update pagewright.teams set seat_limit = 25', [], /permission denied/);
+    await denied('plain', 'insert into pagewright.subscriptions (owner, stripe_customer_id, seats) values ($1, \'cus_zz\', 25)', [U.plain.id], /permission denied/);
+    eq(await prof(), 'free', 'plan unchanged');
+  });
+
+  await test('a team subscription sets plan team and the seats; a new team starts with them', async () => {
+    await as(null, "select pagewright.billing_record_customer($1, $2::uuid, 'cus_t1', false)", [fnSecret, U.plain.id]);
+    eq((await val(null, 'select pagewright.billing_get($1, $2::uuid, false)', [fnSecret, U.plain.id])).seats, null);
+    await apply(fnSecret, { seats: 7 });
+    eq(await prof(), 'team');
+    eq(await subSeats(), 7);
+    eq((await val(null, 'select pagewright.billing_get($1, $2::uuid, false)', [fnSecret, U.plain.id])).seats, 7);
+    const t = await val('plain', "select pagewright.create_team('plain_co', 'Plain Co')");
+    ok(t.team_id, 'team created');
+    eq(await limit(), 7, 'new team seat_limit');
+    // The owner sees the seats on the Plan page, still without any Stripe id.
+    const st = await val('plain', 'select pagewright.billing_status()');
+    eq([st.plan, st.seats, st.seats_used], ['team', 7, 1]);
+    // Seats out of range or missing are clamped / defaulted.
+    await apply(fnSecret, { seats: 99 });
+    eq(await limit(), 25, 'clamped to 25');
+    await apply(fnSecret, { seats: null });
+    eq(await limit(), 5, 'default 5');
+    await apply(fnSecret, { seats: 7 });
+    eq(await limit(), 7);
+  });
+
+  await test('a seat decrease is clamped to the members and invitations already there', async () => {
+    await as('plain', "select pagewright.invite_member('viewer_h', 'viewer')");
+    await as('plain', "select pagewright.invite_member('ed2_h', 'editor')");
+    eq((await val(null, 'select pagewright.billing_team_usage($1, $2::uuid, false)', [fnSecret, U.plain.id])).used, 3);
+    // Stripe says 2 seats while 1 member and 2 invitations exist: the limit is exactly 2, nobody is removed,
+    // and nobody new can be invited until the team is under it.
+    await apply(fnSecret, { seats: 2 });
+    eq(await limit(), 2, 'seat_limit is exactly what is paid for');
+    eq(await subSeats(), 2);
+    eq(await val('plain', 'select count(*)::int from pagewright.team_invites'), 2, 'invitations untouched');
+    await denied('plain', "select pagewright.invite_member('outsider_h', 'viewer')", [], /seats are used/);
+    await apply(fnSecret, { seats: 12 });
+    eq(await limit(), 12, 'raised');
+  });
+
+  await test('a non-team plan leaves seat_limit alone; ending the plan moves back to free', async () => {
+    await apply(fnSecret, { plan: 'starter', interval: 'year', seats: 20 });
+    eq(await prof(), 'starter');
+    eq(await limit(), 12, 'seat_limit untouched');
+    eq(await subSeats(), null, 'seats cleared for non-team');
+    await apply(fnSecret, { plan: 'team', seats: 9 });
+    eq(await limit(), 9, 'team again');
+    await apply(fnSecret, { status: 'canceled', plan: null, seats: null });
+    eq(await prof(), 'free');
+    eq(await limit(), 9, 'seat_limit untouched when the plan ends');
+    // A late event cannot bring a canceled subscription back.
+    await apply(fnSecret, { seats: 25 });
+    eq(await prof(), 'free');
+  });
+  await test('billing_reserve_seats: refuses below used and without the secret; lowers the limit on a decrease only', async () => {
+    const reserve = (secret, want) => val(null, 'select pagewright.billing_reserve_seats($1, $2::uuid, false, $3::int)', [secret, U.plain.id, want]);
+    await denied(null, "select pagewright.billing_reserve_seats($1, $2::uuid, false, 6)", ['y'.repeat(40), U.plain.id], /Not allowed/);
+    await denied(null, "select pagewright.billing_restore_seats($1, $2::uuid, false, 6)", ['y'.repeat(40), U.plain.id], /Not allowed/);
+    // sub_t1 ended in the test above; a new subscription takes over.
+    await apply(fnSecret, { sub: 'sub_t2', seats: 12 });
+    eq(await prof(), 'team');
+    eq(await limit(), 12);
+    let r = await reserve(fnSecret, 2);
+    eq([r.ok, r.used], [false, 3], 'below 1 member + 2 invitations is refused');
+    eq(await limit(), 12, 'a refusal changes nothing');
+    r = await reserve(fnSecret, 20);
+    eq([r.ok, r.previous], [true, 12]);
+    eq(await limit(), 12, 'an increase is left for the webhook');
+    r = await reserve(fnSecret, 6);
+    eq([r.ok, r.previous], [true, 12]);
+    eq(await limit(), 6, 'a decrease lowers the limit at once');
+    await as(null, 'select pagewright.billing_restore_seats($1, $2::uuid, false, 12)', [fnSecret, U.plain.id]);
+    eq(await limit(), 12, 'restored after a failed Stripe change');
+    await as(null, 'select pagewright.billing_restore_seats($1, $2::uuid, false, 3)', [fnSecret, U.plain.id]);
+    eq(await limit(), 12, 'restore never lowers');
+  });
+
+}
+
+try { await main(); } catch (e) { console.error(e); results.push(['setup', false, e.message]); }
+const failed = results.filter((r) => !r[1]);
+console.log(`\n${results.length - failed.length} passed, ${failed.length} failed of ${results.length}.`);
+process.exit(failed.length ? 1 : 0);

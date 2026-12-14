@@ -43,6 +43,8 @@ Then open http://localhost:3000 (serve) or http://localhost:8000.
 1. Push this folder to a repository (the site can live at the root or in `/docs`).
 2. Settings > Pages > Deploy from a branch, then pick the branch and folder.
 3. The site works under a subpath such as `https://user.github.io/repo/` because every URL is relative. `.nojekyll` stops Jekyll from processing the files.
+4. **Before every push that changes `js/` or `css/`, run `node tools/stamp.mjs`.** It gives each script and the stylesheet an address that changes with its contents (an import map in `index.html`), so browsers never mix cached old files with new ones. `node tools/stamp.mjs --check` tells you if the stamps are stale.
+5. **Before every push, run `node tools/share-pages.mjs`.** It reads the public books from Supabase (as an anonymous visitor would) and writes `p/<id>/index.html` for each, with that book's cover, title and description as link-preview tags, so a shared link on Facebook, X, Slack, iMessage or LinkedIn shows the book. People who open the page go straight to the book. Only public books get a page: unlisted and private books are never read into the repo, and pages for books that are no longer public are deleted. Books published after your last push still open from their share link, with the generic preview until you run it again.
 
 ## Adding public publications
 
@@ -105,3 +107,15 @@ tools/            offline scripts used to build the samples
 
   Links to each photo are in `tools/photos.json`, in the site footer and on each publication page.
 - All sample text, publishers and businesses are fictional and original to this project.
+
+## Testing database changes
+
+`tools/dbtest.mjs` runs every migration in `supabase/migrations` (0001 up to the latest) on a real Postgres in memory ([PGlite](https://pglite.dev), no network, no Supabase project) and then plays scenarios as different users: Row Level Security, the Team functions, storage policies, account deletion and a regression run for users without a team. It prints PASS or FAIL per scenario and exits 1 on any failure.
+
+```
+cd tools
+npm i
+node dbtest.mjs
+```
+
+Run it after changing any migration, and add a scenario for each new rule. It stands in for what Supabase provides (the `anon`, `authenticated` and `service_role` roles, `auth.users` with `auth.uid()` and `auth.jwt()` read from `request.jwt.claims`, and `storage.buckets` / `storage.objects` with `storage.foldername()`). It cannot model PostgREST (column privileges are checked by running SQL as the role instead), the real storage API, sign-in and email confirmation, or Stripe and the edge functions, so a green run does not replace a trial on a test project.

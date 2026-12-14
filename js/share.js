@@ -5,7 +5,10 @@ import { trackEvent } from './analytics.js';
 
 export function shareLinks(pub) {
   const base = siteBase();
-  const url = `${base}#/doc/${pub.id}`;
+  // Public cloud books share a static preview page (p/<id>/, made by tools/share-pages.mjs) so
+  // link previews show their cover and title; it sends people on to the book.
+  const sharePage = pub.source === 'cloud' && pub.visibility === 'public' && /^[0-9a-f-]{36}$/i.test(pub.id);
+  const url = sharePage ? `${base.replace(/[^/]*$/, '')}p/${pub.id}/` : `${base}#/doc/${pub.id}`;
   const embedSrc = `${base}#/embed/${pub.id}`;
   const embed = `<iframe src="${embedSrc}" title="${esc(pub.title)}" width="100%" height="560" style="border:0;max-width:100%" allow="fullscreen" allowfullscreen loading="lazy"></iframe>`;
   const text = `${pub.title} on Pagewright`;

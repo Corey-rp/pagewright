@@ -31,18 +31,43 @@ async function rpc(name: string, args: Record<string, unknown>) {
 }
 
 const LIVE = /^(sk|rk)_live_/.test(env('STRIPE_SECRET_KEY'));
-// What each plan costs, in US cents: keep in step with PRICES in pw-billing/index.ts. The plan an
-// account gets is worked out from the price actually charged, never from metadata.
+// What each plan costs, in US cents: keep in step with PRICES and TEAM in pw-billing/index.ts. The
+// plan (and, for Team, the number of members) an account gets is worked out from the prices
+// actually charged, never from metadata.
 const PLAN_PRICES: { plan: string; interval: 'month' | 'year'; cents: number }[] = [
   { plan: 'starter', interval: 'month', cents: 900 }, { plan: 'starter', interval: 'year', cents: 9720 },
   { plan: 'pro', interval: 'month', cents: 2000 }, { plan: 'pro', interval: 'year', cents: 21600 },
 ];
-const planOfSubscription = (sub: Stripe.Subscription) => {
+// Team: the base price includes 5 members; each extra member is a second item (up to 20 more).
+const TEAM_PRICES: { interval: 'month' | 'year'; base: number; extra: number }[] = [
+  { interval: 'month', base: 7900, extra: 1500 }, { interval: 'year', base: 85320, extra: 16200 },
+];
+const TEAM_INCLUDED = 5;
+const TEAM_MAX = 25;
+type Found = { plan: string | null; interval: 'month' | 'year' | null; seats: number | null };
+const NONE: Found = { plan: null, interval: null, seats: null };
+// Anything that is not exactly one of the known shapes switches nothing on:
+//   one item at a Starter or Pro price (quantity 1), or
+//   one Team base item (quantity 1), plus optionally one extra-member item (quantity 1 to 20),
+//   both in US dollars, billed every 1 month or every 1 year, with the same interval.
+const planOfSubscription = (sub: Stripe.Subscription): Found => {
   const items = sub.items.data;
-  const price = items.length === 1 ? items[0].price : null;
-  const hit = price && price.currency === 'usd' && price.recurring?.interval_count === 1
-    ? PLAN_PRICES.find((p) => p.interval === price.recurring?.interval && p.cents === price.unit_amount) : null;
-  return hit ? { plan: hit.plan, interval: hit.interval } : { plan: null, interval: null };
+  const ok = (i: Stripe.SubscriptionItem) => i.price.currency === 'usd' && i.price.recurring?.interval_count === 1 && !!i.price.unit_amount;
+  if (!items.length || items.length > 2 || !items.every(ok)) return NONE;
+  const interval = items[0].price.recurring?.interval;
+  if (interval !== 'month' && interval !== 'year' || items.some((i) => i.price.recurring?.interval !== interval)) return NONE;
+  if (items.length === 1 && items[0].quantity === 1) {
+    const hit = PLAN_PRICES.find((p) => p.interval === interval && p.cents === items[0].price.unit_amount);
+    if (hit) return { plan: hit.plan, interval, seats: null };
+  }
+  const t = TEAM_PRICES.find((p) => p.interval === interval);
+  if (!t) return NONE;
+  const base = items.filter((i) => i.price.unit_amount === t.base);
+  const extra = items.filter((i) => i.price.unit_amount === t.extra);
+  if (base.length !== 1 || base[0].quantity !== 1 || base.length + extra.length !== items.length || extra.length > 1) return NONE;
+  const more = extra.length ? (extra[0].quantity ?? 0) : 0;
+  if (!Number.isInteger(more) || more < 0 || TEAM_INCLUDED + more > TEAM_MAX || (extra.length && more < 1)) return NONE;
+  return { plan: 'team', interval, seats: TEAM_INCLUDED + more };
 };
 
 // The current state of a subscription straight from Stripe, so a late or repeated event cannot
@@ -58,12 +83,12 @@ async function freshSubscription(id: string, live: boolean) {
 async function applySubscription(sub: Stripe.Subscription, live: boolean, force = false) {
   const customer = typeof sub.customer === 'string' ? sub.customer : sub.customer.id;
   const owner = sub.metadata?.owner || '';
-  const { plan, interval } = planOfSubscription(sub);
+  const { plan, interval, seats } = planOfSubscription(sub);
   await rpc('billing_apply_subscription', {
     uid: UUID.test(owner) ? owner : null, customer, sub_id: sub.id,
     new_plan: plan, new_interval: interval, new_status: sub.status,
     period_end: sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null,
-    cancel_at_end: !!sub.cancel_at_period_end, live, force,
+    cancel_at_end: !!sub.cancel_at_period_end, live, force, new_seats: seats,
   });
 }
 

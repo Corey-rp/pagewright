@@ -104,6 +104,23 @@ export async function updatePub(pub, fields) {
 /** True when `user` (from getUser(), or null) owns `pub`. Local uploads belong to this browser. */
 export const isOwner = (pub, user) => pub.source === 'local' || (!!user && !!pub.owner && user.id === pub.owner);
 
+/**
+ * True when `user` may edit `pub`: its owner, or an editor or owner of its team. Team roles are
+ * read from the cache that teamRoles() fills, so await teamRoles() once before calling this.
+ */
+export const canEdit = (pub, user) => isOwner(pub, user)
+  || (!!user && !!pub.teamId && ['owner', 'editor'].includes(cloudMod?.teamRole?.(pub.teamId)));
+
+/** Whether `user` may delete `pub`: its owner, or the editor who added a team book. */
+export const canDelete = (pub, user) => isOwner(pub, user)
+  || (!!user && !!pub.teamId && !!pub.createdBy && pub.createdBy === user.id && cloudMod?.teamRole?.(pub.teamId) === 'editor');
+
+/** The teams the signed-in user belongs to (empty when signed out, in local mode, or before 0017). Never throws. */
+export async function teamRoles() {
+  if (!cloudMode) return [];
+  try { return await (await cloud()).myTeamRoles(); } catch { return []; }
+}
+
 const downloadSetting = (pub) => (pub.allowDownloadSetting ?? pub.allowDownload) !== false;
 const hasOriginalFile = (pub) => pub.source === 'sample' || pub.format === 'pdf' || !!pub.hasOriginal;
 

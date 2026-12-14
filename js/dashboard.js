@@ -1,8 +1,9 @@
 // The publisher dashboard: a sidebar shell, statistics and the plan page.
 // Publications (views.me) and Collections render inside the same shell.
 import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
-import { cloud } from './data.js';
+import { cloud, canEdit, teamRoles } from './data.js';
 import { fileLimitMb } from './config.js';
+import { TEAM, clampMembers, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers } from './plans.js';
 import { requireUser, planOf, planName, coverHtml } from './views.js';
 import { formatPrice, CURRENCIES } from './sales.js';
 import { makeLogo, MediaError } from './media.js';
@@ -12,6 +13,7 @@ const NAV = [
   ['publications', 'Publications', '#/dashboard'],
   ['stats', 'Statistics', '#/dashboard/stats'],
   ['collections', 'Collections', '#/dashboard/collections'],
+  ['team', 'Team', '#/dashboard/team'],
   ['sales', 'Sales', '#/dashboard/sales'],
   ['purchases', 'Purchases', '#/dashboard/purchases'],
   ['branding', 'Branding', '#/dashboard/branding'],
@@ -25,16 +27,70 @@ export function dashShell(main, active, user) {
     <nav class="dash__nav" aria-label="Dashboard">
       <p class="dash__who"><strong>${esc(user.profile?.display_name || user.profile?.handle || 'You')}</strong>
         <span class="plan-badge plan-badge--${planOf(user)}">${esc(planName(user))}</span></p>
-      <ul>${NAV.map(([id, label, href]) => `<li><a href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a></li>`).join('')}</ul>
+      <div class="scope" data-scope hidden></div>
+      <ul>${NAV.map(([id, label, href]) => `<li${id === 'team' ? ' data-team-nav hidden' : ''}><a href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a></li>`).join('')}</ul>
       <ul class="dash__more">
         <li><a href="#/upload">Publish something new</a></li>
         ${user.profile?.handle ? `<li><a href="#/u/${esc(user.profile.handle)}">Public profile</a></li>` : ''}
         <li><a href="#/settings">Profile settings</a></li>
       </ul>
     </nav>
-    <div class="dash__main" data-dash></div>
+    <div class="dash__main"><div data-invites></div><div data-dash></div></div>
   </div>`;
+  fillTeamExtras(main, active, user);
   return $('[data-dash]', main);
+}
+
+const ROLE_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
+
+/**
+ * Team parts of the frame, filled in after it is drawn: the Team link, the Personal/Team
+ * switcher and the banner for pending invitations. Does nothing before 0017 has run.
+ */
+async function fillTeamExtras(main, active, user) {
+  let c;
+  try { c = await cloud(); } catch { return; }
+  if (!c) return;
+  const [roles, invites] = await Promise.all([c.myTeamRoles(), c.myInvites()]);
+  if (!c.canTeams() || !main.isConnected) return;
+  const navItem = $('[data-team-nav]', main);
+  if (navItem && (planOf(user) === 'team' || roles.length || invites.length)) navItem.hidden = false;
+
+  const live = roles.filter((r) => r.active);
+  const sw = $('[data-scope]', main);
+  if (sw && live.length && ['publications', 'stats'].includes(active)) {
+    const now = (await c.activeTeam())?.team_id || 'personal';
+    sw.hidden = false;
+    sw.innerHTML = `<label class="scope__label" for="scope-select">Library</label>
+      <select id="scope-select">
+        <option value="personal"${now === 'personal' ? ' selected' : ''}>Personal</option>
+        ${live.map((r) => `<option value="team:${esc(r.team_id)}"${now === r.team_id ? ' selected' : ''}>Team: ${esc(r.name)}</option>`).join('')}
+      </select>`;
+    $('select', sw).addEventListener('change', (e) => c.setScope(e.target.value));
+  }
+
+  const slot = $('[data-invites]', main);
+  if (slot && invites.length) {
+    slot.innerHTML = `<section class="invites" aria-label="Team invitations">
+      ${invites.map((i) => `<div class="invites__row">
+        <p><strong>${esc(i.invited_by || 'Someone')}</strong> invited you to join <strong>${esc(i.team_name)}</strong> as ${esc((ROLE_LABEL[i.role] || i.role).toLowerCase())}.</p>
+        <span class="invites__btns"><button class="btn btn--small btn--primary" type="button" data-accept="${esc(i.id)}">Accept</button>
+        <button class="btn btn--small" type="button" data-decline="${esc(i.id)}">Decline</button></span>
+      </div>`).join('')}
+    </section>`;
+    slot.addEventListener('click', async (e) => {
+      const a = e.target.closest('[data-accept]');
+      const d = e.target.closest('[data-decline]');
+      const btn = a || d;
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        if (a) { await c.acceptInvite(a.dataset.accept); toast('You joined the team'); }
+        else { await c.declineInvite(d.dataset.decline); toast('Invitation declined'); }
+        window.dispatchEvent(new CustomEvent('pw:scope'));
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    });
+  }
 }
 
 // ------------------------------------------------------------------ charts
@@ -198,7 +254,9 @@ export async function stats(main, pubId = null) {
   if (!user) return null;
   const host = dashShell(main, 'stats', user);
   const c = await cloud();
-  const plan = planOf(user);
+  // In the Team library the figures are the team's (everyone in the team sees them).
+  const team = await c.activeTeam();
+  const plan = team ? 'team' : planOf(user);
   const maxDays = plan === 'free' ? 0 : plan === 'starter' ? 30 : 3650;
   const range = Math.min(statsRange, Math.max(maxDays, 7));
   host.innerHTML = '<p class="notice">Loading statistics</p>';
@@ -206,15 +264,16 @@ export async function stats(main, pubId = null) {
   let pubs = [];
   let data = null;
   try {
-    [pubs, data] = await Promise.all([c.myPubs(), maxDays ? c.getStats(pubId, range) : Promise.resolve(null)]);
+    const getData = () => (team ? c.teamStats(team.team_id, pubId, range) : c.getStats(pubId, range));
+    [pubs, data] = await Promise.all([c.myPubs(team?.team_id), maxDays ? getData() : Promise.resolve(null)]);
   } catch (err) {
     host.innerHTML = `<header class="dash__head"><h1>Statistics</h1></header><p class="notice">${esc(err.message)}</p>`;
     return null;
   }
   const pub = pubId ? pubs.find((p) => p.id === pubId) : null;
   if (pubId && !pub) { host.innerHTML = '<p class="notice">That publication is not in your account.</p>'; return null; }
-  const title = pub ? pub.title : 'Statistics';
-  setTitle(pub ? `${pub.title}: statistics` : 'Statistics');
+  const title = pub ? pub.title : team ? `${team.name}: statistics` : 'Statistics';
+  setTitle(pub ? `${pub.title}: statistics` : team ? `${team.name}: statistics` : 'Statistics');
   const totalViews = (pub ? [pub] : pubs).reduce((s, p) => s + (Number(p.views) || 0), 0);
   const tiles = [
     ['Views, all time', fmt(totalViews)],
@@ -236,10 +295,10 @@ export async function stats(main, pubId = null) {
   const titleOf = new Map(pubs.map((p) => [p.id, p]));
   host.innerHTML = `
     <header class="dash__head">
-      ${pub ? '<p class="kicker"><a href="#/dashboard/stats">All publications</a></p>' : ''}
+      ${pub ? '<p class="kicker"><a href="#/dashboard/stats">All publications</a></p>' : team ? '<p class="kicker">Team library</p>' : ''}
       <h1>${esc(title)}</h1>
       ${data ? '<p class="dash__actions"><button class="btn btn--small" type="button" data-csv>Download CSV</button></p>' : ''}
-      <p>${data ? `Readers are visits to the reader that turned to at least one page. Your own visits are not counted.` : 'Your publications are counted as people read them.'}</p>
+      <p>${data ? `Readers are visits to the reader that turned to at least one page. ${team ? 'Visits by people in the team are not counted.' : 'Your own visits are not counted.'}` : 'Your publications are counted as people read them.'}</p>
     </header>
     ${rangeBar}
     <dl class="tiles">${tiles.map(([k, v]) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
@@ -277,7 +336,7 @@ export async function stats(main, pubId = null) {
   bindTips(host);
   host.addEventListener('click', (e) => {
     if (e.target.closest('[data-csv]') && data) {
-      const slug = (pub ? pub.title : 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'all';
+      const slug = (pub ? pub.title : team ? `team-${team.handle}` : 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'all';
       downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range })));
       return;
     }
@@ -285,6 +344,199 @@ export async function stats(main, pubId = null) {
     if (!b || b.disabled) return;
     statsRange = Number(b.dataset.range);
     stats(main, pubId);
+  });
+  return null;
+}
+
+// ------------------------------------------------------------------ team (0017_teams.sql)
+const ROLE_HELP = {
+  owner: 'Everything: members, invitations, the team page and every book.',
+  editor: 'Adds books to the team, edits pages and details, deletes the books they added, moderates comments.',
+  viewer: 'Reads every team book (also private ones) and sees the team statistics.',
+};
+
+/** Dashboard, Team: create the team, manage members and invitations, leave or dissolve it. */
+export async function team(main) {
+  setTitle('Team');
+  const user = await requireUser(main, { title: 'Sign in to manage your team.', lede: 'Share a library with the people you publish with.', returnTo: '#/dashboard/team' });
+  if (!user) return null;
+  const host = dashShell(main, 'team', user);
+  const c = await cloud();
+  host.innerHTML = '<p class="notice">Loading</p>';
+  const head = (lede) => `<header class="dash__head"><h1>Team</h1><p>${lede}</p></header>`;
+  const roles = await c.myTeamRoles(true);
+  if (!c.canTeams()) {
+    host.innerHTML = `${head('A shared library, roles and a team page.')}
+      <p class="notice">Teams are not set up in this database yet. The site owner needs to run the 0017 database update (see SETUP-SUPABASE.md, Teams). Nothing else on the site is affected.</p>`;
+    return null;
+  }
+
+  const redraw = () => team(main);
+  const bindError = (form) => {
+    const out = $('.form-error', form);
+    return (msg) => { out.textContent = msg || ''; out.hidden = !msg; };
+  };
+
+  if (!roles.length) {
+    if (planOf(user) !== 'team') {
+      host.innerHTML = `${head('Share a library with the people you publish with.')}
+        <div class="upsell"><p><strong>Teams come with the Team plan.</strong> One shared library, editor and viewer roles, a team page and shared statistics. If someone invited you, accept the invitation at the top of the dashboard.</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>`;
+      return null;
+    }
+    host.innerHTML = `${head('Create your team. Books you publish to it are shared with everyone you invite, and the team gets its own public page.')}
+      <form class="form team-form" novalidate>
+        <div class="field"><label for="tm-name">Team name</label><input id="tm-name" name="name" type="text" maxlength="80" required autocomplete="off"></div>
+        <div class="field"><label for="tm-handle">Team address</label><input id="tm-handle" name="handle" type="text" maxlength="30" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="tm-handle-hint">
+          <span class="hint" id="tm-handle-hint">3 to 30 lowercase letters, numbers or underscores. Your team page will be at #/t/address.</span></div>
+        <p class="form-error" role="alert" hidden></p>
+        <div><button class="btn btn--primary" type="submit">Create team</button></div>
+      </form>`;
+    const form = $('.team-form', host);
+    const fail = bindError(form);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const btn = $('button[type="submit"]', form);
+      btn.disabled = true; fail('');
+      try {
+        await c.createTeam(String(fd.get('handle') || ''), String(fd.get('name') || ''));
+        toast('Team created');
+        redraw();
+      } catch (err) { fail(err.message); btn.disabled = false; }
+    });
+    return null;
+  }
+
+  const panels = await Promise.all(roles.map(async (r) => {
+    const isOwner = r.role === 'owner';
+    let members = [];
+    let invites = [];
+    if (r.active) {
+      [members, invites] = await Promise.all([
+        c.listTeamMembers(r.team_id).catch(() => []),
+        isOwner ? c.listTeamInvites(r.team_id).catch(() => []) : [],
+      ]);
+    }
+    return { r, members, invites };
+  }));
+
+  const panel = ({ r, members, invites }) => {
+    const isOwner = r.role === 'owner';
+    const free = Math.max(0, r.seat_limit - r.seats_used);
+    const paused = !r.active
+      ? `<p class="mode-note" role="note"><span>${isOwner
+        ? 'Your team is paused because this account is not on the Team plan. Members cannot see the team books or the team page. Your books are all still yours. Switch back to the Team plan to resume, or dissolve the team to make its books personal again.'
+        : 'This team is paused, so you cannot see its books right now. It comes back if the owner returns to the Team plan.'}</span></p>` : '';
+    const memberRows = members.map((m) => `<tr>
+        <th scope="row">${esc(m.name)}${m.handle ? `<span class="meta"> @${esc(m.handle)}</span>` : ''}</th>
+        <td>${m.role === 'owner' || !isOwner ? esc(ROLE_LABEL[m.role] || m.role)
+          : `<select data-role-select data-user="${esc(m.userId)}" aria-label="Role for ${esc(m.name)}"><option value="editor"${m.role === 'editor' ? ' selected' : ''}>Editor</option><option value="viewer"${m.role === 'viewer' ? ' selected' : ''}>Viewer</option></select>`}</td>
+        <td>${isOwner && m.role !== 'owner' ? `<button class="btn btn--small btn--danger" type="button" data-remove="${esc(m.userId)}" data-name="${esc(m.name)}">Remove</button>` : ''}</td>
+      </tr>`).join('');
+    return `<section class="team-panel" data-team="${esc(r.team_id)}">
+      <header class="dash__head">
+        <p class="kicker">${esc(ROLE_LABEL[r.role] || r.role)}</p>
+        <h1>${esc(r.name)}</h1>
+        <p>${r.active ? `<a class="text-link" href="#/t/${esc(r.handle)}">View the team page</a>, #/t/${esc(r.handle)}` : 'Paused'}</p>
+      </header>
+      ${paused}
+      ${r.active ? `
+      ${isOwner ? `
+      <section class="dash__section" aria-labelledby="h-details">
+        <h2 id="h-details">Team details</h2>
+        <form class="form team-details" novalidate>
+          <div class="field"><label for="td-name">Team name</label><input id="td-name" name="name" type="text" maxlength="80" required value="${esc(r.name)}"></div>
+          <div class="field"><label for="td-handle">Team address</label><input id="td-handle" name="handle" type="text" maxlength="30" required value="${esc(r.handle)}" autocomplete="off" spellcheck="false" autocapitalize="none"></div>
+          <div class="field"><label for="td-bio">About the team</label><textarea id="td-bio" name="bio" maxlength="280">${esc(r.bio || '')}</textarea><span class="hint">Up to 280 characters, shown on the team page.</span></div>
+          <p class="form-error" role="alert" hidden></p>
+          <div><button class="btn btn--primary btn--small" type="submit">Save details</button></div>
+        </form>
+      </section>` : ''}
+      <section class="dash__section" aria-labelledby="h-members">
+        <h2 id="h-members">Members</h2>
+        <p class="meta">${r.seats_used} of ${r.seat_limit} seats used (members and pending invitations).${isOwner ? ' <a class="text-link" href="#/dashboard/plan">Change members</a>' : ''}</p>
+        <div class="cmp-scroll"><table class="dash-table team-table">
+          <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+          <tbody>${memberRows || '<tr><td colspan="3">No members to show.</td></tr>'}</tbody>
+        </table></div>
+        <ul class="team-roles">${['owner', 'editor', 'viewer'].map((k) => `<li><strong>${ROLE_LABEL[k]}.</strong> ${esc(ROLE_HELP[k])}</li>`).join('')}</ul>
+      </section>
+      ${isOwner ? `
+      <section class="dash__section" aria-labelledby="h-invite">
+        <h2 id="h-invite">Invite someone</h2>
+        ${free ? `<form class="form team-invite" novalidate>
+          <div class="field"><label for="ti-target">Pagewright username</label><input id="ti-target" name="target" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="31" placeholder="username" aria-describedby="ti-hint"><span class="hint" id="ti-hint">The username shown on their profile, with or without the @.</span></div>
+          <div class="field"><label for="ti-role">Role</label><select id="ti-role" name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select></div>
+          <p class="form-error" role="alert" hidden></p>
+          <p class="form-ok" role="status" hidden></p>
+          <div><button class="btn btn--primary btn--small" type="submit">Send invitation</button></div>
+        </form>` : '<p class="meta">All seats are used. Remove someone or cancel an invitation to invite another person.</p>'}
+        ${invites.length ? `<h3 class="team-sub">Pending invitations</h3>
+        <ul class="team-invites">${invites.map((i) => `<li><span><strong>${esc(i.name)}</strong>${i.handle ? ` <span class="meta">@${esc(i.handle)}</span>` : ''}, ${esc((ROLE_LABEL[i.role] || i.role).toLowerCase())}, expires ${esc(formatDate(i.expires))}</span>
+          <button class="btn btn--small" type="button" data-cancel-invite="${esc(i.id)}">Cancel</button></li>`).join('')}</ul>` : ''}
+      </section>` : ''}` : ''}
+      <section class="dash__section" aria-labelledby="h-leave">
+        <h2 id="h-leave">${isOwner ? 'Dissolve the team' : 'Leave the team'}</h2>
+        <p class="meta">${isOwner
+          ? 'The books in the team become your personal books again. Members, invitations and the team page are removed.'
+          : 'You lose access to the team books. Books you added stay with the team, under the owner.'}</p>
+        <button class="btn btn--danger btn--small" type="button" data-${isOwner ? 'dissolve' : 'leave'}>${isOwner ? 'Dissolve team' : 'Leave team'}</button>
+      </section>
+    </section>`;
+  };
+
+  host.innerHTML = `${head('Members share one library. Pick it with the Library switch on Publications and Statistics.')}${panels.map(panel).join('')}`;
+
+  host.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fail = bindError(form);
+    const btn = $('button[type="submit"]', form);
+    const fd = new FormData(form);
+    btn.disabled = true; fail('');
+    try {
+      if (form.classList.contains('team-details')) {
+        await c.updateTeam({ name: String(fd.get('name') || ''), bio: String(fd.get('bio') || ''), handle: String(fd.get('handle') || '') });
+        toast('Team saved');
+        redraw();
+      } else if (form.classList.contains('team-invite')) {
+        const out = await c.inviteMember(String(fd.get('target') || ''), String(fd.get('role')));
+        const ok = $('.form-ok', form);
+        ok.textContent = out?.message || 'Invitation sent.'; ok.hidden = false;
+        form.reset(); btn.disabled = false;
+        // Seat counts and the pending list change, so redraw after a moment (the message stays readable).
+        setTimeout(() => { if (host.isConnected && location.hash.startsWith('#/dashboard/team')) redraw(); }, 2500);
+      }
+    } catch (err) { fail(err.message); btn.disabled = false; }
+  });
+  host.addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-role-select]');
+    if (!sel) return;
+    const teamId = sel.closest('[data-team]').dataset.team;
+    sel.disabled = true;
+    try { await c.setMemberRole(teamId, sel.dataset.user, sel.value); toast('Role changed'); } catch (err) { toast(err.message); }
+    redraw();
+  });
+  host.addEventListener('click', async (e) => {
+    const teamId = e.target.closest('[data-team]')?.dataset.team;
+    const rm = e.target.closest('[data-remove]');
+    const ci = e.target.closest('[data-cancel-invite]');
+    const isLeave = e.target.closest('[data-leave]');
+    const isDissolve = e.target.closest('[data-dissolve]');
+    try {
+      if (rm) {
+        if (!window.confirm(`Remove ${rm.dataset.name} from the team? They lose access to the team books.`)) return;
+        await c.removeMember(teamId, rm.dataset.remove); toast('Member removed'); redraw();
+      } else if (ci) {
+        await c.cancelInvite(ci.dataset.cancelInvite); toast('Invitation cancelled'); redraw();
+      } else if (isLeave) {
+        if (!window.confirm('Leave this team? You lose access to its books.')) return;
+        await c.leaveTeam(teamId); c.setScope('personal'); toast('You left the team'); redraw();
+      } else if (isDissolve) {
+        if (!window.confirm('Dissolve the team? Its books become your personal books and every member loses access. This cannot be undone.')) return;
+        await c.dissolveTeam(teamId); c.setScope('personal'); toast('Team dissolved'); redraw();
+      }
+    } catch (err) { toast(err.message); }
   });
   return null;
 }
@@ -312,10 +564,27 @@ export async function plan(main, justPaid = false) {
   let line;
   if (subscribed && st.status === 'past_due') line = 'Your last payment did not go through. Update your card under Manage billing to keep your plan.';
   else if (subscribed && st.cancel_at_period_end && st.current_period_end) line = `Cancelled. Your plan stays on until ${formatDate(st.current_period_end)}, then your account moves back to Free.`;
-  else if (subscribed && st.current_period_end) line = `Renews on ${formatDate(st.current_period_end)}, billed every ${every}. Cancel any time under Manage billing. If you switch between Starter and Pro, the unused time on your old plan is credited to your account.`;
+  else if (subscribed && st.current_period_end) line = `Renews on ${formatDate(st.current_period_end)}, billed every ${every}. Cancel any time under Manage billing. If you switch plans, the unused time on your old plan is credited to your account.`;
   else if (paid) line = 'This plan was set up for your account by Pagewright. Questions? Email reupd.business@gmail.com.';
   else line = 'Publish and share as much as you like. Upgrade for unlisted and private publications, statistics and bigger files.';
   const noBilling = st === null;
+  // A Team paid by card: how many members it pays for (needs 0018; st.seats is missing before that).
+  const teamSub = id === 'team' && subscribed && st.sub_plan === 'team' && Number.isInteger(st.seats);
+  const yearly = st?.interval === 'year';
+  const usedSeats = Number(st?.seats_used) || 0;
+  const seatsSection = !teamSub ? '' : `
+    <section class="dash__section" aria-labelledby="h-seats">
+      <h2 id="h-seats">Members</h2>
+      <p class="meta" data-seats-line>Your plan includes <strong>${st.seats} members</strong> (${TEAM.included} come with the plan, extra members are ${dollars((yearly ? TEAM.year : TEAM.month).extra)} a ${yearly ? 'year' : 'month'} each, up to ${TEAM.max}). ${usedSeats} in use, counting pending invitations. <a class="text-link" href="#/dashboard/team">Open the team</a></p>
+      <div class="members-form" data-seats-form>
+        ${membersStepperHtml({ id: 'plan-members', value: st.seats, min: Math.max(TEAM.included, usedSeats), label: 'Change members' })}
+        <p class="members__total" data-seats-total aria-live="polite">${teamTotalText(st.seats, yearly)}</p>
+        <p class="meta" data-seats-diff></p>
+        <p class="meta">Adding members charges your card now, pro rata for the rest of this billing period, and the new price applies from the next renewal. Removing members credits the unused time to your account. You cannot go below the people already in your team and invited.</p>
+        <p class="form-error" role="alert" data-seats-error hidden></p>
+        <div><button class="btn btn--primary btn--small" type="button" data-seats-save disabled>Update members</button></div>
+      </div>
+    </section>`;
   host.innerHTML = `
     <header class="dash__head"><h1>Your plan</h1><p>What your account includes today.</p></header>
     ${justPaid ? '<p class="notice notice--note" data-paying role="status">Payment received. Switching your plan on...</p>' : ''}
@@ -327,12 +596,49 @@ export async function plan(main, justPaid = false) {
         <p class="form-error" role="alert" data-plan-error hidden></p>
       </div>
       <div class="mine__actions plan-box__actions">
-        ${id === 'team' ? '' : `<a class="btn btn--primary" href="#/pricing">${paid ? 'Change plan' : 'Upgrade'}</a>`}
+        ${id === 'team' && !subscribed ? '' : `<a class="btn btn--primary" href="#/pricing">${paid ? 'Change plan' : 'Upgrade'}</a>`}
         ${subscribed && !noBilling ? '<button class="btn" type="button" data-portal>Manage billing</button>' : ''}
         <a class="btn" href="#/pricing">Compare plans</a>
       </div>
     </section>
+    ${seatsSection}
     <dl class="plan-facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+
+  if (teamSub) {
+    const save = $('[data-seats-save]', host);
+    const err = $('[data-seats-error]', host);
+    let want = st.seats;
+    const refresh = () => {
+      $('[data-seats-total]', host).innerHTML = teamTotalText(want, yearly);
+      const d = want - st.seats;
+      const per = (yearly ? TEAM.year : TEAM.month).extra * Math.abs(d);
+      $('[data-seats-diff]', host).textContent = d === 0 ? '' : d > 0
+        ? `${d} more ${d === 1 ? 'member' : 'members'}: ${dollars(per)} a ${yearly ? 'year' : 'month'} extra, charged pro rata today.`
+        : `${-d} fewer ${d === -1 ? 'member' : 'members'}: ${dollars(per)} a ${yearly ? 'year' : 'month'} less from the next renewal, with the unused time credited.`;
+      save.disabled = d === 0;
+    };
+    bindMembersSteppers(host, (n, el) => { if (el.closest('[data-seats-form]')) { want = clampMembers(n); refresh(); } });
+    save.addEventListener('click', async () => {
+      err.hidden = true;
+      save.disabled = true; save.textContent = 'Updating...';
+      try {
+        await c.changeTeamMembers(want);
+      } catch (ex) {
+        err.textContent = ex.message || 'Could not change the members. Try again.'; err.hidden = false;
+        save.textContent = 'Update members'; refresh();
+        return;
+      }
+      // The webhook writes the new number to the database within a few seconds.
+      for (let i = 0; i < 10; i++) {
+        const now = await c.billingStatus().catch(() => null);
+        if (!host.isConnected) return;
+        if (now?.seats === want) { toast(`Your team now includes ${want} members.`); plan(main); return; }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      toast('Updated. The new number can take a minute to show: reload this page.');
+      save.textContent = 'Update members';
+    });
+  }
 
   $('[data-portal]', host)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -356,7 +662,7 @@ export async function plan(main, justPaid = false) {
       if (now && ['active', 'trialing'].includes(now.status) && now.plan !== 'free' && (want ? now.plan === want : now.plan !== id)) {
         try { sessionStorage.removeItem('pw:plan-want'); } catch { /* storage blocked */ }
         await c.refreshPlan().catch(() => {});
-        toast(`Thank you! You are on ${now.plan === 'pro' ? 'Pro' : 'Starter'}.`);
+        toast(`Thank you! You are on ${planName({ profile: { plan: now.plan } })}.`);
         location.replace('#/dashboard/plan');
         return null;
       }
@@ -535,9 +841,11 @@ export async function links(main, pubId) {
   const c = await cloud();
   host.innerHTML = '<p class="notice">Loading pages</p>';
   const pub = await c.getPub(pubId).catch(() => null);
-  if (!pub || pub.owner !== user.id) { host.innerHTML = '<p class="notice">That publication is not in your account.</p>'; return null; }
+  if (pub?.teamId) await teamRoles();
+  if (!pub || !canEdit(pub, user)) { host.innerHTML = '<p class="notice">That publication is not in your account or your team.</p>'; return null; }
   setTitle(`Links: ${pub.title}`);
-  const allowed = planOf(user) !== 'free';
+  // A team book follows the team owner's plan, which the database checks.
+  const allowed = pub.teamId || planOf(user) !== 'free';
   let pages;
   try { pages = await c.getLinkPages(pub); } catch (err) {
     host.innerHTML = `<header class="dash__head"><h1>Clickable links</h1></header><p class="notice">${esc(err.message)}</p>`;

@@ -5,8 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Page not found | Pagewright</title>
   <meta name="robots" content="noindex">
-  <meta http-equiv="refresh" content="0; url=/pagewright/">
-  <script>location.replace('/pagewright/');</script>
+  <script>
+    // A share link (/pagewright/p/<uuid>/) for a book published after the last push has no
+    // preview page yet; open the book anyway. Everything else goes to the site root.
+    function target(pathname) {
+      var m = /^\/pagewright\/p\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(pathname);
+      return m ? '/pagewright/#/read/' + m[1].toLowerCase() : '/pagewright/';
+    }
+    location.replace(target(location.pathname));
+  </script>
+  <noscript><meta http-equiv="refresh" content="0; url=/pagewright/"></noscript>
 </head>
 <body>
   <p>That page is not here. <a href="/pagewright/">Go to Pagewright</a>.</p>
