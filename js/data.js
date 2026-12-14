@@ -1,12 +1,13 @@
 // One data API for the views, whatever the mode:
 //   local mode (js/config.js empty): bundled samples + this browser's IndexedDB (store.js)
 //   cloud mode (config filled):      bundled samples + Supabase (cloud.js) + any older local uploads
-import { SUPABASE_URL, SUPABASE_ANON_KEY, MAX_FILE_BYTES, MAX_LOCAL_FILE_BYTES } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, MAX_LOCAL_FILE_BYTES, fileLimitMb } from './config.js';
 import * as store from './store.js';
 import { makeCover } from './media.js';
 
 export const cloudMode = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
-export const maxFileBytes = cloudMode ? MAX_FILE_BYTES : MAX_LOCAL_FILE_BYTES;
+/** Per-file upload limit in bytes for `user` (from getUser()): their plan's limit in cloud mode. */
+export const maxFileBytesFor = (user) => (cloudMode ? fileLimitMb(user?.profile?.plan) * 1024 * 1024 : MAX_LOCAL_FILE_BYTES);
 export const { CATEGORIES, getSamples } = store;
 
 let cloudMod = null;
@@ -50,6 +51,12 @@ export async function getPub(id) {
     if (c.isCloudId(id)) return c.getPub(id);
   }
   return store.getPub(id);
+}
+
+/** Public branding of a cloud publication's owner (Pro and Team), or null. Never throws. */
+export async function getBranding(pub) {
+  if (!cloudMode || pub?.source !== 'cloud') return null;
+  try { return await (await cloud()).getBranding(pub.owner); } catch { return null; }
 }
 
 /** Pages for a 'media' publication: { pages: [{ type, src, thumb, poster, width, height, duration }], revoke } */

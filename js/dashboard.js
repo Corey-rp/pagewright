@@ -2,8 +2,11 @@
 // Publications (views.me) and Collections render inside the same shell.
 import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
 import { cloud } from './data.js';
+import { fileLimitMb } from './config.js';
 import { requireUser, planOf, planName, coverHtml } from './views.js';
 import { formatPrice, CURRENCIES } from './sales.js';
+import { makeLogo, MediaError } from './media.js';
+import { toCsv, downloadCsv } from './csv.js';
 
 const NAV = [
   ['publications', 'Publications', '#/dashboard'],
@@ -11,6 +14,7 @@ const NAV = [
   ['collections', 'Collections', '#/dashboard/collections'],
   ['sales', 'Sales', '#/dashboard/sales'],
   ['purchases', 'Purchases', '#/dashboard/purchases'],
+  ['branding', 'Branding', '#/dashboard/branding'],
   ['plan', 'Plan', '#/dashboard/plan'],
 ];
 
@@ -123,6 +127,39 @@ function bindTips(root) {
   root.addEventListener('focusout', (e) => { const g = e.target.closest('.chart__bar'); if (g) hide(g); });
 }
 
+/** The statistics on screen as CSV rows: only what this plan's page already shows. */
+function statsRows({ pub, pubs, data, range }) {
+  const rows = [
+    ['Pagewright statistics'],
+    ['Scope', pub ? pub.title : 'All publications'],
+    ['Period', `${data.since} to ${new Date(Date.parse(`${data.since}T00:00:00Z`) + (data.days - 1) * 86400000).toISOString().slice(0, 10)} (UTC, ${range} days requested)`],
+    ['Readers', Number(data.readers) || 0],
+    ['Pages per reader', Number(data.avg_pages) || 0],
+    ['Seconds per reader', Number(data.avg_seconds) || 0],
+    [],
+    ['Publication', 'Views, all time', 'Readers in period', 'Pages per reader'],
+    ...(pub ? [pub] : pubs).map((p) => {
+      const r = (data.by_pub || []).find((x) => x.id === p.id);
+      return [p.title || 'Untitled', Number(p.views) || 0, Number(r?.readers) || 0, Number(r?.avg_pages) || 0];
+    }),
+    [],
+    ['Date (UTC)', 'Readers'],
+  ];
+  const map = new Map((data.by_day || []).map((d) => [d.day, Number(d.readers) || 0]));
+  const start = Date.parse(`${data.since}T00:00:00Z`);
+  for (let i = 0; i < data.days; i++) {
+    const key = new Date(start + i * 86400000).toISOString().slice(0, 10);
+    rows.push([key, map.get(key) || 0]);
+  }
+  if (pub && data.full) {
+    rows.push([], ['Page', 'Readers on page', 'Readers who stopped here']);
+    for (let i = 1; i <= (pub.pages || 0); i++) {
+      rows.push([i, Number((data.by_page || []).find((r) => r.page === i)?.readers) || 0, Number((data.stops || []).find((r) => r.page === i)?.readers) || 0]);
+    }
+  }
+  return rows;
+}
+
 /** Every day in the range, with 0 for days without readers. */
 function fillDays(byDay, since, days) {
   const map = new Map(byDay.map((d) => [d.day, d.readers]));
@@ -201,6 +238,7 @@ export async function stats(main, pubId = null) {
     <header class="dash__head">
       ${pub ? '<p class="kicker"><a href="#/dashboard/stats">All publications</a></p>' : ''}
       <h1>${esc(title)}</h1>
+      ${data ? '<p class="dash__actions"><button class="btn btn--small" type="button" data-csv>Download CSV</button></p>' : ''}
       <p>${data ? `Readers are visits to the reader that turned to at least one page. Your own visits are not counted.` : 'Your publications are counted as people read them.'}</p>
     </header>
     ${rangeBar}
@@ -238,6 +276,11 @@ export async function stats(main, pubId = null) {
     ${data ? `<p class="meta dash__foot">Counted from ${esc(formatDate(data.since))}. Days follow UTC.</p>` : ''}`;
   bindTips(host);
   host.addEventListener('click', (e) => {
+    if (e.target.closest('[data-csv]') && data) {
+      const slug = (pub ? pub.title : 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'all';
+      downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range })));
+      return;
+    }
     const b = e.target.closest('[data-range]');
     if (!b || b.disabled) return;
     statsRange = Number(b.dataset.range);
@@ -247,31 +290,81 @@ export async function stats(main, pubId = null) {
 }
 
 // ------------------------------------------------------------------ plan
-export async function plan(main) {
+export async function plan(main, justPaid = false) {
   setTitle('Your plan');
   const user = await requireUser(main, { title: 'Sign in to see your plan.', lede: 'Your plan decides who can see your books, your statistics and file sizes.', returnTo: '#/dashboard/plan' });
   if (!user) return null;
   const host = dashShell(main, 'plan', user);
   const id = planOf(user);
+  const c = await cloud();
+  const st = await c.billingStatus().catch(() => null);
   const rows = [
-    ['Largest file', { free: '50 MB', starter: '100 MB', pro: '500 MB', team: '500 MB' }[id]],
+    ['Largest file', `${fileLimitMb(id)} MB`],
     ['Unlisted publications', id === 'free' ? 'Not included' : 'Included'],
     ['Private publications', ['pro', 'team'].includes(id) ? 'Included' : 'Not included'],
     ['Statistics', { free: 'Total views', starter: 'Last 30 days', pro: 'All time, every page', team: 'All time, every page' }[id]],
     ['Collections', id === 'free' ? 'Up to 3' : 'Unlimited'],
     ['Clickable links on pages', id === 'free' ? 'Not included' : 'Included'],
   ];
+  const paid = id !== 'free';
+  const subscribed = !!st?.has_subscription && ['active', 'trialing', 'past_due'].includes(st.status);
+  const every = st?.interval === 'year' ? 'year' : 'month';
+  let line;
+  if (subscribed && st.status === 'past_due') line = 'Your last payment did not go through. Update your card under Manage billing to keep your plan.';
+  else if (subscribed && st.cancel_at_period_end && st.current_period_end) line = `Cancelled. Your plan stays on until ${formatDate(st.current_period_end)}, then your account moves back to Free.`;
+  else if (subscribed && st.current_period_end) line = `Renews on ${formatDate(st.current_period_end)}, billed every ${every}. Cancel any time under Manage billing. If you switch between Starter and Pro, the unused time on your old plan is credited to your account.`;
+  else if (paid) line = 'This plan was set up for your account by Pagewright. Questions? Email reupd.business@gmail.com.';
+  else line = 'Publish and share as much as you like. Upgrade for unlisted and private publications, statistics and bigger files.';
+  const noBilling = st === null;
   host.innerHTML = `
     <header class="dash__head"><h1>Your plan</h1><p>What your account includes today.</p></header>
+    ${justPaid ? '<p class="notice notice--note" data-paying role="status">Payment received. Switching your plan on...</p>' : ''}
     <section class="plan-box">
       <div>
         <p class="kicker">Current plan</p>
         <p class="plan-box__name"><span class="plan-badge plan-badge--${id}">${esc(planName(user))}</span></p>
-        <p class="meta">${id === 'free' ? 'Paid plans are not on sale yet. When they are, you will be able to upgrade here.' : 'Billing is not set up yet, so there is nothing to pay or change here for now.'}</p>
+        <p class="meta" data-plan-line>${esc(line)}</p>
+        <p class="form-error" role="alert" data-plan-error hidden></p>
       </div>
-      <a class="btn" href="#/pricing">Compare plans</a>
+      <div class="mine__actions plan-box__actions">
+        ${id === 'team' ? '' : `<a class="btn btn--primary" href="#/pricing">${paid ? 'Change plan' : 'Upgrade'}</a>`}
+        ${subscribed && !noBilling ? '<button class="btn" type="button" data-portal>Manage billing</button>' : ''}
+        <a class="btn" href="#/pricing">Compare plans</a>
+      </div>
     </section>
     <dl class="plan-facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+
+  $('[data-portal]', host)?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const err = $('[data-plan-error]', host);
+    err.hidden = true;
+    btn.disabled = true; btn.textContent = 'Opening...';
+    try { await c.openBillingPortal(); } catch (ex) {
+      err.textContent = ex.message || 'Could not open billing. Try again.'; err.hidden = false;
+      btn.disabled = false; btn.textContent = 'Manage billing';
+    }
+  });
+
+  // Back from Stripe: the webhook switches the plan on within a few seconds, so wait for it.
+  if (justPaid) {
+    let want = '';
+    try { want = sessionStorage.getItem('pw:plan-want') || ''; } catch { /* storage blocked */ }
+    const note = $('[data-paying]', host);
+    for (let i = 0; i < 12; i++) {
+      const now = i ? await c.billingStatus().catch(() => null) : st;
+      if (!host.isConnected) return null;
+      if (now && ['active', 'trialing'].includes(now.status) && now.plan !== 'free' && (want ? now.plan === want : now.plan !== id)) {
+        try { sessionStorage.removeItem('pw:plan-want'); } catch { /* storage blocked */ }
+        await c.refreshPlan().catch(() => {});
+        toast(`Thank you! You are on ${now.plan === 'pro' ? 'Pro' : 'Starter'}.`);
+        location.replace('#/dashboard/plan');
+        return null;
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!host.isConnected) return null;
+    }
+    if (note) note.textContent = 'Payment received. Your plan is taking longer than usual to switch on: reload this page in a minute.';
+  }
   return null;
 }
 
@@ -712,4 +805,150 @@ export async function purchases(main) {
       : list.length ? `<div class="grid">${list.map((p) => `<article class="card"><a href="#/read/${esc(p.id)}">${coverHtml(p)}<span class="kicker">${esc(p.category)}</span><h2>${esc(p.title)}</h2><p class="meta">${esc(p.publisher)}</p></a></article>`).join('')}</div>`
       : '<p class="meta">Nothing yet. Publications for sale show a price on the shelf.</p>'}`;
   return null;
+}
+
+// ------------------------------------------------------------------ branding
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
+/** Branding for Pro and Team: logo, accent colour, hiding the Pagewright mark and the back cover. */
+export async function branding(main) {
+  setTitle('Branding');
+  const user = await requireUser(main, { title: 'Sign in to brand your publications.', lede: 'Add your logo and colours to the reader.', returnTo: '#/dashboard/branding' });
+  if (!user) return null;
+  const host = dashShell(main, 'branding', user);
+  const c = await cloud();
+  const head = '<header class="dash__head"><h1>Branding</h1><p>Your logo, colour and back cover in the reader and in embeds.</p></header>';
+  const b = await c.getMyBranding().catch(() => ({ ready: false }));
+  const id = planOf(user);
+  if (!['pro', 'team'].includes(id)) {
+    host.innerHTML = `${head}<section class="plan-box brand-lock">
+      <div><p class="kicker">Pro and Team</p>
+        <p class="meta">Show your own logo and accent colour in the reader, hide the Pagewright mark and finish every publication with your own back cover. You are on the ${esc(planName(user))} plan.</p></div>
+      <a class="btn btn--primary" href="#/pricing">See plans</a></section>`;
+    return null;
+  }
+  if (!b.ready) {
+    host.innerHTML = `${head}<p class="notice notice--note" role="status">Branding needs the 0015 database update. Run <code>supabase/migrations/0015_branding.sql</code> in the SQL Editor, then reload this page. See SETUP-SUPABASE.md. Until then your readers see the standard Pagewright reader.</p>`;
+    return null;
+  }
+  const custom = b.backMode === 'custom';
+  host.innerHTML = `${head}
+  <form class="form brand-form" novalidate>
+    <fieldset>
+      <legend>Logo</legend>
+      <div class="brand-logo">
+        <div class="brand-logo__img" data-logo-box>${b.logoUrl ? `<img src="${esc(b.logoUrl)}" alt="Your logo">` : '<span class="meta">None</span>'}</div>
+        <div>
+          <input id="b-logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" class="vh">
+          <label class="btn" for="b-logo">Choose image</label>
+          <button class="btn" type="button" data-logo-remove ${b.logoUrl ? '' : 'hidden'}>Remove</button>
+        </div>
+      </div>
+      <span class="hint">PNG, JPEG or WebP. A wide logo with a transparent background works best. It is resized in your browser to 512px.</span>
+      <span class="field-error" data-logo-err aria-live="polite"></span>
+    </fieldset>
+    <fieldset>
+      <legend>Accent colour</legend>
+      <div class="brand-color">
+        <input id="b-pick" type="color" value="${HEX.test(b.color) ? b.color : '#C8321E'}" aria-label="Pick a colour">
+        <label class="vh" for="b-color">Hex colour</label>
+        <input id="b-color" type="text" maxlength="7" placeholder="#C8321E" value="${esc(b.color)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-color-err">
+        <button class="btn" type="button" data-color-clear>Use Pagewright red</button>
+      </div>
+      <span class="hint">Used for the progress slider and active states in the reader. Pick one that reads well on a light background.</span>
+      <span class="field-error" id="b-color-err" aria-live="polite"></span>
+      <div class="brand-preview" aria-hidden="true"><span class="meta">Preview</span><div class="brand-preview__bar"><span data-prev></span></div></div>
+    </fieldset>
+    <fieldset>
+      <legend>Pagewright mark</legend>
+      <label class="toggle"><span>Hide the Pagewright mark<small>Removes the Pagewright name from your back cover and the link title in embeds.</small></span><input type="checkbox" id="b-hide" ${b.hideMark ? 'checked' : ''}></label>
+    </fieldset>
+    <fieldset class="brand-choice">
+      <legend>Default back cover</legend>
+      <label><input type="radio" name="back" value="pagewright" ${custom ? '' : 'checked'}><span><strong>Standard</strong><br><span class="meta">The plain Pagewright back cover.</span></span></label>
+      <label><input type="radio" name="back" value="custom" ${custom ? 'checked' : ''}><span><strong>My own</strong><br><span class="meta">Your logo, a short line of text and a link.</span></span></label>
+      <div class="field" data-custom ${custom ? '' : 'hidden'}>
+        <label for="b-text">Short line of text (optional)</label>
+        <input id="b-text" type="text" maxlength="120" value="${esc(b.backText)}" placeholder="Thanks for reading. Visit our shop.">
+        <label for="b-url">Link (optional, https only)</label>
+        <input id="b-url" type="url" inputmode="url" maxlength="500" value="${esc(b.backUrl)}" placeholder="https://example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-url-err">
+        <span class="field-error" id="b-url-err" aria-live="polite"></span>
+        <span class="hint">Shown on the back cover of books with an odd page count of three or more, where the reader has one.</span>
+      </div>
+    </fieldset>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="gate__actions"><button class="btn btn--primary" type="submit">Save branding</button></div>
+  </form>`;
+  const form = $('form', host);
+  const err = $('.form-error', host);
+  const colorEl = $('#b-color', host);
+  const pick = $('#b-pick', host);
+  const colorErr = $('#b-color-err', host);
+  const urlEl = $('#b-url', host);
+  const urlErr = $('#b-url-err', host);
+  const logoErr = $('[data-logo-err]', host);
+  const box = $('[data-logo-box]', host);
+  const removeBtn = $('[data-logo-remove]', host);
+  let logo; // undefined keep, null remove, { blob, ext } replace
+  let previewUrl = '';
+  const showPrev = () => { $('[data-prev]', host).style.setProperty('--brand', HEX.test(colorEl.value) ? colorEl.value : ''); $('.brand-preview__bar', host).style.setProperty('--brand', HEX.test(colorEl.value) ? colorEl.value : ''); };
+  showPrev();
+  const checkColor = () => {
+    const v = colorEl.value.trim();
+    const ok = !v || HEX.test(v);
+    colorErr.textContent = ok ? '' : 'Use a colour like #1A5FB4.';
+    colorEl.setAttribute('aria-invalid', String(!ok));
+    return ok;
+  };
+  colorEl.addEventListener('input', () => { if (HEX.test(colorEl.value)) pick.value = colorEl.value.toLowerCase(); checkColor(); showPrev(); });
+  pick.addEventListener('input', () => { colorEl.value = pick.value.toUpperCase(); checkColor(); showPrev(); });
+  $('[data-color-clear]', host).addEventListener('click', () => { colorEl.value = ''; checkColor(); showPrev(); });
+  const checkUrl = () => {
+    const v = urlEl.value.trim();
+    const ok = !v || /^https:\/\/[^\s<>"]+$/i.test(v);
+    urlErr.textContent = ok ? '' : 'The link must start with https://';
+    urlEl.setAttribute('aria-invalid', String(!ok));
+    return ok;
+  };
+  urlEl.addEventListener('input', () => { if (urlEl.getAttribute('aria-invalid') === 'true') checkUrl(); });
+  urlEl.addEventListener('change', checkUrl);
+  $$('input[name="back"]', host).forEach((r) => r.addEventListener('change', () => { $('[data-custom]', host).hidden = $('input[name="back"]:checked', host).value !== 'custom'; }));
+  $('#b-logo', host).addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    logoErr.textContent = '';
+    try {
+      const out = await makeLogo(file);
+      logo = out;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(out.blob);
+      box.innerHTML = `<img src="${previewUrl}" alt="Your new logo">`;
+      removeBtn.hidden = false;
+    } catch (ex) { logoErr.textContent = ex instanceof MediaError ? ex.message : 'Could not use that image.'; }
+  });
+  removeBtn.addEventListener('click', () => { logo = null; box.innerHTML = '<span class="meta">None</span>'; removeBtn.hidden = true; });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.hidden = true;
+    const mode = $('input[name="back"]:checked', host).value;
+    if (!checkColor()) { colorEl.focus(); return; }
+    if (mode === 'custom' && !checkUrl()) { urlEl.focus(); return; }
+    const btn = $('[type="submit"]', form);
+    btn.disabled = true; btn.textContent = 'Saving...';
+    try {
+      await c.saveBranding({
+        color: colorEl.value.trim(),
+        hideMark: $('#b-hide', host).checked,
+        backMode: mode,
+        backText: mode === 'custom' ? $('#b-text', host).value : '',
+        backUrl: mode === 'custom' ? urlEl.value : '',
+        logo,
+      });
+      logo = undefined;
+      toast('Branding saved');
+    } catch (ex) { err.textContent = ex.message || 'Could not save branding.'; err.hidden = false; }
+    btn.disabled = false; btn.textContent = 'Save branding';
+  });
+  return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
 }

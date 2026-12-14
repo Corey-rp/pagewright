@@ -1,7 +1,7 @@
 // Cloud data layer (Supabase). Loaded only when js/config.js has a URL and anon key.
 // Mirrors the shape of store.js where it can: publications come back as the same plain objects
 // the views already use ({ id, title, coverUrl, pages, ... }) with source 'cloud'.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET, SERVER_MAX_FILE_MB } from './config.js';
 import { extFor, makeCover } from './media.js';
 import { toast } from './ui.js';
 
@@ -878,7 +878,7 @@ function uploadObject(path, blob, contentType, onProgress, bucketName = SUPABASE
       if (xhr.status >= 200 && xhr.status < 300) { onProgress?.(blob.size, blob.size); resolve(path); return; }
       let msg = `Upload failed (${xhr.status})`;
       try { const j = JSON.parse(xhr.responseText); msg = j.message || j.error || msg; } catch { /* not JSON */ }
-      if (xhr.status === 413 || /maximum allowed size|too large/i.test(msg)) msg = 'A file is larger than the storage limit (50 MB on the Supabase free plan).';
+      if (xhr.status === 413 || /maximum allowed size|too large/i.test(msg)) msg = `A file is larger than the storage limit (${SERVER_MAX_FILE_MB} MB for now).`;
       reject(new Error(msg));
     };
     xhr.onerror = () => reject(new Error('Network error while uploading.'));
@@ -1022,7 +1022,7 @@ export async function hasPurchased(pubId) {
 }
 
 /** Calls one of the Stripe Edge Functions as the signed-in user. */
-async function callFunction(name, body) {
+async function callFunction(name, body, setup = SALE_SETUP) {
   await init();
   if (!session) throw new Error('Sign in first.');
   let res;
@@ -1035,7 +1035,7 @@ async function callFunction(name, body) {
   } catch {
     throw new Error('Could not reach the payment service. Check your connection.');
   }
-  if (res.status === 404) throw new Error(SALE_SETUP);
+  if (res.status === 404) throw new Error(setup);
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(out.error || 'The payment service had a problem. Try again.');
   return out;
@@ -1059,6 +1059,147 @@ export async function startCheckout(pubId) {
   if (out.already) return { already: true };
   location.assign(out.url);
   return { redirecting: true };
+}
+
+// ------------------------------------------------------------------ plan billing (0013_billing.sql)
+const BILLING_SETUP = 'Plan billing is not set up yet. See SETUP-SUPABASE.md, Plan billing.';
+
+/** Sends the signed-in user to Stripe Checkout for the Starter or Pro plan (interval: 'month' or 'year'). */
+export async function startPlanCheckout(plan, interval) {
+  const out = await callFunction('pw-billing', { action: 'checkout', plan, interval, site: siteBase() }, BILLING_SETUP);
+  // Remembered so the Plan page knows which plan to wait for when Stripe sends the buyer back.
+  try { sessionStorage.setItem('pw:plan-want', plan); } catch { /* storage blocked */ }
+  location.assign(out.url);
+  return { redirecting: true };
+}
+
+/** Sends the signed-in user to the Stripe billing portal (card, invoices, cancel). */
+export async function openBillingPortal() {
+  const out = await callFunction('pw-billing', { action: 'portal', site: siteBase() }, BILLING_SETUP);
+  location.assign(out.url);
+  return { redirecting: true };
+}
+
+/**
+ * The signed-in user's own billing state: { plan, sub_plan, interval, status, current_period_end,
+ * cancel_at_period_end, has_subscription }. Null when 0013_billing.sql has not been run.
+ */
+export async function billingStatus() {
+  await init();
+  if (!session) return null;
+  const { data, error } = await client.rpc('billing_status');
+  if (error) { console.warn('Could not read billing status', error); return null; }
+  return data;
+}
+
+/** Reloads the profile (and with it the plan) from the database, and tells the page. */
+export async function refreshPlan() {
+  await init();
+  if (!session) return null;
+  await loadProfile();
+  authListeners.forEach((fn) => fn(getUser()));
+  return getUser();
+}
+
+// ------------------------------------------------------------------ branding (0015_branding.sql)
+const BRAND_SETUP = 'Branding needs the 0015_branding.sql database update. See SETUP-SUPABASE.md.';
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+// false once owner_branding() is known to be missing; remembered for the tab so the 404 shows once
+let brandFn = (() => { try { return sessionStorage.getItem('pw-no-brandfn') !== '1'; } catch { return true; } })();
+
+/** The signed-in publisher's saved branding, or { ready: false } until 0015 has run. */
+export async function getMyBranding() {
+  await init();
+  if (!session) return { ready: false, signedIn: false };
+  const p = await getMyProfile();
+  if (!p || !('brand_color' in p)) return { ready: false, signedIn: true, plan: p?.plan || 'free' };
+  return {
+    ready: true,
+    signedIn: true,
+    plan: p.plan || 'free',
+    logoPath: p.brand_logo_path || '',
+    logoUrl: publicUrl(p.brand_logo_path),
+    color: p.brand_color || '',
+    hideMark: !!p.brand_hide_mark,
+    backMode: p.brand_back_mode === 'custom' ? 'custom' : 'pagewright',
+    backText: p.brand_back_text || '',
+    backUrl: p.brand_back_url || '',
+  };
+}
+
+/**
+ * Saves branding: { color, hideMark, backMode, backText, backUrl, logo } where logo is a resized
+ * { blob, ext } to upload, null to remove the logo, or undefined to keep it. The database trigger
+ * refuses it unless the account is on Pro or Team.
+ */
+export async function saveBranding({ color = '', hideMark = false, backMode = 'pagewright', backText = '', backUrl = '', logo } = {}) {
+  await init();
+  if (!session) throw new Error('Sign in to save branding.');
+  const cur = await getMyBranding();
+  if (!cur.ready) throw new Error(BRAND_SETUP);
+  if (!['pro', 'team'].includes(cur.plan)) throw new Error('Branding needs the Pro plan.');
+  color = String(color || '').trim();
+  if (color && !HEX_RE.test(color)) throw new Error('Use a colour like #1A5FB4.');
+  backUrl = String(backUrl || '').trim();
+  if (backUrl && !/^https:\/\/[^\s<>"]+$/i.test(backUrl)) throw new Error('The link must start with https://');
+  if (backUrl.length > 500) throw new Error('That link is too long.');
+  backText = String(backText || '').trim().slice(0, 120);
+  const uid = session.user.id;
+  const row = {
+    brand_color: color || null,
+    brand_hide_mark: !!hideMark,
+    brand_back_mode: backMode === 'custom' ? 'custom' : 'pagewright',
+    brand_back_text: backText || null,
+    brand_back_url: backUrl || null,
+  };
+  let uploaded = '';
+  if (logo?.blob) {
+    uploaded = `${uid}/brand/logo-${Date.now().toString(36)}.${logo.ext}`;
+    await uploadObject(uploaded, logo.blob, logo.blob.type);
+    row.brand_logo_path = uploaded;
+  } else if (logo === null) {
+    row.brand_logo_path = null;
+  }
+  const { data, error } = await client.from('profiles').update(row).eq('id', uid).select('id').single();
+  if (error) {
+    if (uploaded) client.storage.from(SUPABASE_BUCKET).remove([uploaded]).catch(() => {});
+    if (missingColumn(error, /brand_/)) throw new Error(BRAND_SETUP);
+    if (error.hint === 'pagewright_plan' || /needs the Pro plan/i.test(error.message || '')) throw new Error('Branding needs the Pro plan.');
+    if (error.code === '23514') throw new Error('One of the branding values is not allowed. Check the colour and the link.');
+    throw error;
+  }
+  if (uploaded || logo === null) {
+    // The old logo file is no longer used.
+    if (cur.logoPath && cur.logoPath !== uploaded) client.storage.from(SUPABASE_BUCKET).remove([cur.logoPath]).catch(() => {});
+  }
+  await loadProfile();
+  authListeners.forEach((fn) => fn(getUser()));
+  return getMyBranding();
+}
+
+/**
+ * What readers see for a publisher: null unless the owner is on Pro or Team today and has set
+ * something. Works without signing in; null as well until 0015 has run.
+ */
+export async function getBranding(owner) {
+  if (!owner || !brandFn) return null;
+  await init();
+  const { data, error } = await client.rpc('owner_branding', { p_owner: owner });
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883' || /schema cache|does not exist|Could not find the function/i.test(error.message || '')) {
+      brandFn = false;
+      try { sessionStorage.setItem('pw-no-brandfn', '1'); } catch { /* private mode */ }
+    }
+    return null;
+  }
+  const b = Array.isArray(data) ? data[0] : data;
+  if (!b) return null;
+  return {
+    accent: HEX_RE.test(b.color || '') ? b.color : '',
+    logoUrl: b.logo_path ? publicUrl(b.logo_path) : '',
+    hideMark: !!b.hide_mark,
+    back: b.back_mode === 'custom' ? { text: b.back_text || '', url: /^https:\/\//i.test(b.back_url || '') ? b.back_url : '' } : null,
+  };
 }
 
 /**
@@ -1114,4 +1255,170 @@ export async function listMyPurchases() {
   const pubs = rows.map((r) => Object.assign(normalize(r), { purchased: true }));
   await withPrivateUrls(pubs);
   return ids.map((id) => pubs.find((p) => p.id === id)).filter(Boolean);
+}
+
+// ------------------------------------------------------------------ export and delete my data (0016_account_deletion.sql)
+const DELETE_SETUP = 'Deleting your account needs the 0016 database update. See SETUP-SUPABASE.md, Account deletion (0016).';
+const RUNNING_SUB = ['active', 'trialing', 'past_due', 'unpaid'];
+const fnMissing = (e) => !!e && (e.code === 'PGRST202' || e.code === '42883' || /schema cache|Could not find the function/i.test(e.message || ''));
+const day = () => new Date().toISOString().slice(0, 10);
+
+/** Runs a read for the export. A missing table or a plan limit becomes { unavailable } instead of failing the whole export. */
+async function exportPart(fn) {
+  try { return await fn(); } catch (err) { return { unavailable: err?.message || 'Could not be read.' }; }
+}
+
+/**
+ * Everything Pagewright holds about the signed-in user, as one plain object ready for JSON.
+ * Read through the same calls the site uses; file links are public, or signed for six hours for
+ * private publications and books for sale.
+ */
+export async function exportMyData() {
+  await init();
+  if (!session) throw new Error('Sign in first.');
+  const uid = session.user.id;
+  const prof = await getMyProfile();
+  const pubs = await myPubs();
+  const publications = [];
+  for (const p of pubs) {
+    const pages = await exportPart(() => getPages(p));
+    publications.push({
+      id: p.id, kind: p.kind, title: p.title, description: p.description, category: p.category,
+      status: p.status, visibility: p.visibility, page_count: p.pages, views: p.views,
+      allow_download: p.allowDownloadSetting, allow_share: p.allowShare,
+      price_cents: p.price, currency: p.currency, created_at: p.date,
+      cover_url: p.coverUrl || null, original_file_url: p.downloadUrl || (p.originalPath ? publicUrl(p.originalPath) : null),
+      pages: Array.isArray(pages) ? pages.map((x, i) => ({
+        number: i + 1, type: x.type, file_url: x.src || null, thumbnail_url: x.thumb || null, poster_url: x.poster || null,
+        width: x.width ?? null, height: x.height ?? null, duration_seconds: x.duration ?? null,
+        links: x.links || [], embed: x.embed || null, original_url: x.original?.src || null,
+      })) : pages,
+    });
+  }
+  const comments = await exportPart(async () => {
+    const run = (cols) => client.from('comments').select(cols).eq('author', uid).order('created_at').limit(5000);
+    let { data, error } = await run('id, publication_id, body, page, x, y, created_at');
+    if (missingColumn(error, PIN_COLS)) ({ data, error } = await run('id, publication_id, body, page, created_at'));
+    if (missingTable(error)) return [];
+    if (error) throw error;
+    return data;
+  });
+  const collections = await exportPart(async () => {
+    const list = await listCollections(uid);
+    return (list || []).map((x) => ({ id: x.id, title: x.title, description: x.description, publication_ids: x.items }));
+  });
+  const purchases = await exportPart(async () => {
+    const { data, error } = await client.from('purchases')
+      .select('id, publication_id, amount_cents, currency, fee_cents, status, created_at, livemode')
+      .eq('buyer', uid).order('created_at', { ascending: false }).limit(5000);
+    if (missingTable(error)) return [];
+    if (error) throw error;
+    return data;
+  });
+  // Sales carry amounts and dates only; buyer details are not shown to sellers, so none are exported.
+  const sales = await exportPart(async () => {
+    const list = await listMySales(5000);
+    return (list || []).map((s) => ({ id: s.id, publication_id: s.pubId, title: s.title, amount_cents: s.amount, fee_cents: s.fee, currency: s.currency, status: s.status, date: s.date }));
+  });
+  const subscription = await exportPart(async () => (await billingStatus()) || { note: 'Plan billing is not set up in this database.' });
+  const stats = await exportPart(async () => getStats(null, 3650));
+  return {
+    exported_at: new Date().toISOString(),
+    about: 'Your Pagewright data. Sign-in details (email, password) are held by your shared reupd login, not by Pagewright, and are not included. File links in private publications expire after about six hours.',
+    account_id: uid,
+    sign_in_email: session.user.email || null,
+    profile: prof,
+    publications, comments, collections, purchases, sales, subscription, stats,
+  };
+}
+
+/** Starts a browser download of `data` as pretty JSON. Returns the file name. */
+export function downloadJson(data, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return name;
+}
+
+export async function exportMyDataFile() {
+  const data = await exportMyData();
+  return downloadJson(data, `pagewright-data-${data.profile?.handle || 'account'}-${day()}.json`);
+}
+
+/**
+ * What stands in the way of deleting the account, read from the database (0016) and from billing:
+ * { ready, subscription (status or null), buyers (books with buyers), seller (Stripe connected) }.
+ * ready is false until 0016 has run.
+ */
+export async function getDeletionCheck() {
+  await init();
+  if (!session) throw new Error('Sign in first.');
+  const { data, error } = await client.rpc('my_deletion_blockers');
+  if (error) {
+    if (fnMissing(error)) return { ready: false, subscription: null, buyers: 0, seller: false };
+    throw error;
+  }
+  const bill = await billingStatus().catch(() => null);
+  const billSub = bill && RUNNING_SUB.includes(bill.status) ? bill.status : null;
+  return {
+    ready: true,
+    subscription: data?.subscription_status || billSub,
+    buyers: Number(data?.books_with_buyers) || 0,
+    seller: !!data?.seller_connected,
+  };
+}
+
+/** Deletes every file under `prefix` (a folder), including files in nested folders. */
+async function removeTree(prefix, bucketName, depth = 0) {
+  if (depth > 6) return;
+  const bucket = client.storage.from(bucketName);
+  for (let guard = 0; guard < 50; guard++) {
+    const { data, error } = await bucket.list(prefix, { limit: 1000 });
+    if (error) throw error;
+    if (!data?.length) return;
+    const files = data.filter((f) => f.id).map((f) => `${prefix}/${f.name}`);
+    for (const dir of data.filter((f) => !f.id)) await removeTree(`${prefix}/${dir.name}`, bucketName, depth + 1);
+    if (files.length) {
+      const { error: rmErr } = await bucket.remove(files);
+      if (rmErr) throw rmErr;
+    }
+    if (data.length < 1000) return;
+  }
+}
+
+/**
+ * Deletes the signed-in user's Pagewright data: publications (files, then rows), every other
+ * file under their own folder in both buckets, then the remaining rows through delete_my_data().
+ * The shared sign-in is not touched; this only ends this browser's session. Checks first and
+ * throws before deleting anything if a subscription is running, books have buyers, or 0016 is missing.
+ */
+export async function deleteMyAccount(onProgress = () => {}) {
+  await init();
+  if (!session) throw new Error('Sign in first.');
+  const uid = session.user.id;
+  const check = await getDeletionCheck();
+  if (!check.ready) throw new Error(DELETE_SETUP);
+  if (check.subscription) throw new Error('Your plan subscription is still running. Cancel it under Manage billing first.');
+  if (check.buyers) throw new Error('People have bought some of your publications, so your account cannot be deleted here. Contact reupd.business@gmail.com.');
+  const pubs = await myPubs();
+  for (let i = 0; i < pubs.length; i++) {
+    onProgress(`Deleting publication ${i + 1} of ${pubs.length}`);
+    await deletePub(pubs[i]);
+  }
+  onProgress('Deleting your other files');
+  // Only ever your own folder: the storage policies require it too.
+  if (!UUID.test(uid)) throw new Error('Could not tell which folder is yours.');
+  await removeTree(uid, SUPABASE_BUCKET);
+  await removeTree(uid, PRIVATE_BUCKET);
+  onProgress('Deleting your account data');
+  const { error } = await client.rpc('delete_my_data');
+  if (error) {
+    if (fnMissing(error)) throw new Error(DELETE_SETUP);
+    throw error;
+  }
+  profile = null;
+  // Local only: the shared login keeps working for other reupd services and other devices.
+  await client.auth.signOut({ scope: 'local' });
 }

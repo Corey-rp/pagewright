@@ -103,6 +103,29 @@ async function loadImage(file) {
   }
 }
 
+export const LOGO_EDGE = 512;
+export const LOGO_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Resizes a publisher logo in the browser: longest side 512px, transparency kept (WebP; the JPEG
+ * fallback of older Safari gets a white background). Returns { blob, ext, width, height }.
+ */
+export async function makeLogo(file) {
+  if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type)) throw new MediaError('Use a PNG, JPEG, WebP, GIF or AVIF image for your logo.');
+  if (file.size > LOGO_MAX_BYTES) throw new MediaError('That image is over 8 MB. Pick a smaller logo.');
+  let bmp;
+  try { bmp = await loadImage(file); } catch { throw new MediaError('This browser could not read that image.'); }
+  const sw = bmp.width || bmp.naturalWidth;
+  const sh = bmp.height || bmp.naturalHeight;
+  let c = drawScaled(bmp, sw, sh, LOGO_EDGE);
+  let blob = await encode(c, 0.9);
+  if (blob.type !== 'image/webp') { c = drawScaled(bmp, sw, sh, LOGO_EDGE, '#FFFFFF'); blob = await encode(c, 0.9); }
+  const out = { blob, ext: extFor(blob), width: c.width, height: c.height };
+  c.width = 0; c.height = 0;
+  bmp.close?.();
+  return out;
+}
+
 async function processImage(file, info, maxBytes) {
   let bmp;
   try { bmp = await loadImage(file); } catch {

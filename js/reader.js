@@ -53,9 +53,17 @@ const readMode = () => { try { return localStorage.getItem(MODE_KEY) === 'vertic
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 
+/** The publisher's accent as CSS custom properties for the reader root: --red and a darker --red-dark. */
+export function accentStyle(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const d = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v * 0.82).toString(16).padStart(2, '0')).join('');
+  return `--red: ${hex}; --red-dark: #${d};`;
+}
+
 export class Reader {
-  constructor(host, pub, { embed = false, startPage = 0, pin = null } = {}) {
+  constructor(host, pub, { embed = false, startPage = 0, pin = null, branding = null } = {}) {
     this.focusPin = pin;
+    this.branding = branding;
     this.host = host;
     this.pub = pub;
     this.embed = embed;
@@ -175,12 +183,15 @@ export class Reader {
     const allowDownload = canDownload(p, this.user);
     const vertical = this.mode === 'vertical';
     const btn = (name, label, ico, extra = '', cls = '') => `<button class="icon-btn ${cls}" type="button" data-act="${name}" aria-label="${label}" title="${label}" ${extra}>${icon(ico)}</button>`;
+    const b = this.branding;
+    const accent = b?.accent ? ` style="${esc(accentStyle(b.accent))}"` : '';
     this.host.innerHTML = `
-    <div class="reader ${this.embed ? 'reader--embed' : ''}" tabindex="-1" role="region" aria-label="Reader: ${esc(p.title)}">
+    <div class="reader ${this.embed ? 'reader--embed' : ''}${b ? ' reader--branded' : ''}" tabindex="-1" role="region" aria-label="Reader: ${esc(p.title)}"${accent}>
       <header class="reader-bar reader-top">
         ${this.embed ? '' : `<a class="icon-btn" href="#/doc/${esc(p.id)}" aria-label="Back to publication details" title="Back">${icon('arrow-left')}</a>`}
+        ${b?.logoUrl ? `<img class="reader-logo" src="${esc(b.logoUrl)}" alt="" decoding="async">` : ''}
         ${this.embed
-          ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="Open on Pagewright">${esc(p.title)}</a>`
+          ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="${b?.hideMark ? 'Open publication' : 'Open on Pagewright'}">${esc(p.title)}</a>`
           : `<h1 class="reader-title">${esc(p.title)}</h1>`}
         <div class="reader-tools">
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
@@ -570,7 +581,20 @@ export class Reader {
     const page = document.createElement('div');
     page.className = 'pw-page pw-page--back';
     page.setAttribute('aria-label', 'Back cover');
-    page.innerHTML = '<div class="pw-sheet"><span class="pw-back__mark" aria-hidden="true">Pagewright</span></div>';
+    const b = this.branding;
+    const mark = b?.hideMark ? '' : '<span class="pw-back__mark" aria-hidden="true">Pagewright</span>';
+    if (b?.back) {
+      const { text, url } = b.back;
+      const label = text || url.replace(/^https:\/\//i, '').replace(/\/$/, '');
+      page.innerHTML = `<div class="pw-sheet pw-sheet--brand">
+        ${b.logoUrl ? `<img class="pw-back__logo" src="${esc(b.logoUrl)}" alt="">` : ''}
+        ${text ? `<p class="pw-back__text">${esc(text)}</p>` : ''}
+        ${url ? `<a class="pw-back__link" href="${esc(url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(text ? 'Visit' : label)}</a>` : ''}
+        ${mark ? `<span class="pw-back__corner">${mark}</span>` : ''}
+      </div>`;
+    } else {
+      page.innerHTML = `<div class="pw-sheet">${mark}</div>`;
+    }
     return page;
   }
 

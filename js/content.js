@@ -1,6 +1,13 @@
 // Content pages: Features, Use cases, Resources (guides) and the Help center.
 // Plain data plus small renderers; everything is written for Pagewright as it works today.
 import { esc, setTitle, icon, $, $$ } from './ui.js';
+import { fileLimitMb } from './config.js';
+
+// "up to 50 MB each" while every plan has the same limit, otherwise "up to 50 MB each on Free, 100 MB on Starter and 500 MB on Pro".
+const fileLimitText = () => {
+  const [f, s, p] = ['free', 'starter', 'pro'].map(fileLimitMb);
+  return f === s && s === p ? `up to ${f} MB each` : `up to ${f} MB each on Free, ${s} MB on Starter and ${p} MB on Pro`;
+};
 
 const tag = (plan) => (plan ? ` <span class="tag-pro">${plan}</span>` : '');
 const cta = `<section class="content-cta">
@@ -74,7 +81,7 @@ export function features(main) {
         <dl class="feat__list">${g.items.map(([t, d, plan]) => `<div><dt>${t}${tag(plan)}</dt><dd>${d}</dd></div>`).join('')}</dl>
       </div>
     </section>`).join('')}
-    <p class="meta content-note">Starter and Pro features are marked. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
+    <p class="meta content-note">Starter and Pro features are marked; the rest is on every plan. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
     ${cta}
   </div>`;
   return null;
@@ -155,7 +162,7 @@ export function useCases(main, slug = null) {
       </header>
       <div class="case-page__cols">
         <section aria-labelledby="cp-why"><h2 id="cp-why">What helps</h2><ul class="ticks">${c.points.map((p) => `<li>${p}</li>`).join('')}</ul></section>
-        <section aria-labelledby="cp-how"><h2 id="cp-how">Set it up</h2><ol class="steps">${c.steps.map((p) => `<li>${p}</li>`).join('')}</ol></section>
+        <section aria-labelledby="cp-how"><h2 id="cp-how">Set it up</h2><ol class="case-steps">${c.steps.map((p) => `<li>${p}</li>`).join('')}</ol></section>
       </div>
       <nav class="case-page__more" aria-label="More use cases"><p class="kicker">More use cases</p>
         <ul>${CASES.filter((x) => x !== c).map((x) => `<li><a href="#/use-cases/${x.slug}">${x.name}</a></li>`).join('')}</ul></nav>
@@ -175,7 +182,7 @@ const GUIDES = [
       ['h', 'Keep the cover as page one'],
       ['p', 'The first page shows alone as the cover, then pages pair up. If the inside spreads look misaligned, check for a missing inside cover and add a blank page after the cover.'],
       ['h', 'Mind the file size'],
-      ['p', 'Free accounts take files up to 50 MB. Exporting images at 150 to 200 pixels per inch usually keeps a 40-page magazine well under that and still sharp when zoomed.'],
+      ['p', `Files can be ${fileLimitText()}. Exporting images at 150 to 200 pixels per inch usually keeps a 40-page magazine well under that and still sharp when zoomed.`],
       ['h', 'Leave bleed and crop marks out'],
       ['p', 'Printer marks and bleed show on screen as white edges and lines. Export without them.'],
     ],
@@ -206,6 +213,8 @@ const GUIDES = [
       ['p', 'On Pro, each publication shows readers on every page and the furthest page each reader reached. A sharp drop after a page is worth a look: a dense page, a weak headline or an ad spread.'],
       ['h', 'Days follow UTC'],
       ['p', 'Days start at midnight UTC, so late evening readers in the Americas count toward the next day.'],
+      ['h', 'Take it into a spreadsheet'],
+      ['p', 'On Starter and Pro, choose Download CSV at the top of the Statistics page. The file holds the same numbers for the period you picked: each publication, readers per day and, on Pro, readers on each page.'],
     ],
   },
   {
@@ -268,7 +277,7 @@ const HELP = [
   ['publishing', 'Publishing and editing', [
     ['edit-details', 'Changing the title, description or category', 'Open your Dashboard, find the publication and choose Edit. Changes show to readers straight away.'],
     ['edit-pages', 'Adding, removing or reordering pages', 'In your Dashboard choose Edit pages next to the publication. Drag pages into order, add new files or remove pages, then Save. The link and the statistics stay the same.'],
-    ['file-size', 'My file is too big', 'Free accounts take files up to 50 MB each. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4. Starter allows 100 MB and Pro 500 MB.'],
+    ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4.`],
     ['delete', 'Deleting a publication', 'Choose Delete in your Dashboard or on the publication page. This removes it for everyone, with its files and comments, and cannot be undone.'],
   ]],
   ['sharing', 'Sharing and embedding', [
@@ -276,7 +285,8 @@ const HELP = [
     ['embed', 'Embedding on your website', 'Copy the embed code from the Share section and paste it into your site as HTML. The embed is a full reader that adjusts to its width.'],
     ['downloads', 'Letting readers download', 'Allow download in the publication settings lets readers save a PDF of the book, and the original file when it is one PDF or one video. You can always download your own.'],
     ['gif', 'Making a GIF of your pages', 'Choose Make a GIF on your publication page or next to it in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
-    ['promo-kit', 'Using the promo kit', 'On Pro, choose Promo kit next to a publication in your Dashboard. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
+    ['promo-kit', 'Using the promo kit', 'On Pro or Team, choose Promo kit next to a publication in your Dashboard. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
+    ['branding', 'Branding your reader', 'On Pro or Team, open Branding in your Dashboard. Add your logo, pick an accent colour for the reader, hide the Pagewright mark and choose your own back cover with a short line of text and an https link. Changes apply to all your publications and embeds as soon as you save. If you move to a lower plan your settings are kept but readers see the standard reader again.'],
   ]],
   ['privacy', 'Privacy and visibility', [
     ['visibility', 'Public, unlisted and private', 'Public publications appear on the shelf, in search and on your profile. Unlisted ones are left out of all of those, but anyone with the link or an embed can read them (Starter and above). Private ones only open for you when signed in, and their files move to locked storage (Pro).'],
@@ -286,7 +296,7 @@ const HELP = [
   ]],
   ['stats', 'Statistics', [
     ['what-counts', 'What counts as a view or a reader?', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits and private publications are not counted.'],
-    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro adds all-time history, readers on each page and where readers stop.'],
+    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro adds all-time history, readers on each page and where readers stop. On Starter and Pro, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
     ['privacy-stats', 'Do statistics track readers?', 'No. Statistics store which pages were shown during a visit and how long it lasted. No account, IP address or browser details are kept with them.'],
   ]],
   ['collections', 'Collections and links', [
@@ -296,7 +306,10 @@ const HELP = [
   ]],
   ['account', 'Account and plans', [
     ['plan', 'Seeing your plan', 'Your plan shows in the account menu at the top right, in Profile settings and under Plan in your Dashboard.'],
-    ['upgrade', 'Upgrading', 'Starter, Pro and Team are not on sale yet. When they are, you will be able to upgrade from the Plan page in your Dashboard.'],
+    ['upgrade', 'Upgrading', 'Open Pricing, choose Starter or Pro, monthly or yearly, and pay by card through Stripe. Your plan switches on within a few seconds of paying. If you switch between Starter and Pro, the unused time on the old plan is credited to your account. The Plan page in your Dashboard shows what you are on and when it renews. Team is arranged by email: use Contact us on the Pricing page.'],
+    ['billing', 'Cancelling and changing your card', 'Open Plan in your Dashboard and choose Manage billing. Stripe\'s billing page lets you update your card, download invoices and cancel. After you cancel, your plan stays on until the end of the period you paid for, then your account moves back to Free. Your publications stay published.'],
+    ['export-data', 'Exporting your data', 'Open Profile settings and choose Export my data. You get one JSON file with your profile, publications and their page lists and file links, comments, collections, purchases, sales and plan status. Links to private publications expire after about six hours.'],
+    ['delete-account', 'Deleting your account', 'Open Profile settings, scroll to Delete your Pagewright account and type your username to confirm. It removes your profile, publications, files, comments, collections and branding, and cannot be undone. Cancel any plan under Manage billing first. If people have bought one of your publications, it cannot be deleted here: email reupd.business@gmail.com. Your sign-in is shared with other reupd services and stays. A connected Stripe seller account is not closed by this; close it in Stripe.'],
     ['password', 'Resetting your password', 'On the sign-in page choose Forgot password and follow the email. If the email does not arrive within a few minutes, check spam, then try a sign-in link instead.'],
   ]],
   ['sales', 'Selling and buying', [
@@ -487,7 +500,7 @@ const LEGAL_PAGES = {
       ['h', 'Plans'],
       ['p', 'Some features depend on your plan, as shown on the <a href="#/pricing">Pricing</a> page. If we change what a plan includes, we will give notice on the site first.'],
       ['h', 'Ending your account'],
-      ['p', `You can delete your publications at any time and ask us to close your account at ${contact()}. We may suspend or close accounts that break these terms. Sections about payments, purchases already made, and limits of liability continue after an account closes.`],
+      ['p', `You can delete your publications at any time. To close your account, open <a href="#/settings">Profile settings</a> and use Delete your Pagewright account, which removes your profile, publications, files, comments and collections. It cannot be done while a plan subscription is running, or while people own publications you sold; settings explains what to do, and you can contact us at ${contact()} for anything else. Your sign-in is shared with other reupd services and stays. We may suspend or close accounts that break these terms. Sections about payments, purchases already made, and limits of liability continue after an account closes.`],
       ['h', 'No guarantees'],
       ['p', 'Pagewright is provided "as is". We work to keep it running and your files safe, but we do not promise it will always be available or free of errors. Keep your own copies of what you publish.'],
       ['h', 'Limits of liability'],
@@ -526,9 +539,9 @@ const LEGAL_PAGES = {
       ]],
       ['p', 'Publishers see sales of their own publications (date, price, fee) but not buyers\' email addresses or card details. We may share information when the law requires it.'],
       ['h', 'How long we keep it'],
-      ['p', 'Your account and publications are kept until you delete them or ask us to close your account. Purchase and sale records are kept as long as tax and accounting rules require, even after an account closes. Anonymous reading statistics are kept so publishers can see their history.'],
+      ['p', 'Your account and publications are kept until you delete them or delete your account in Profile settings. Purchase and sale records are kept as long as tax and accounting rules require, even after an account closes. Anonymous reading statistics are kept so publishers can see their history.'],
       ['h', 'Your choices and rights'],
-      ['p', `You can edit your profile and delete your publications and comments yourself. To get a copy of your data, correct it, or have your account deleted, contact ${contact()}. Depending on where you live (for example the EU, UK or California) you may have further rights, such as objecting to some uses; we will honour them.`],
+      ['p', `You can edit your profile and delete your publications and comments yourself. In <a href="#/settings">Profile settings</a> you can also download a copy of your data (Export my data) and delete your Pagewright account (Delete my account). Deleting removes your Pagewright data; your sign-in is shared with other reupd services and stays. For anything else, such as correcting data or a request we cannot handle there, contact ${contact()}. Depending on where you live (for example the EU, UK or California) you may have further rights, such as objecting to some uses; we will honour them.`],
       ['h', 'Children'],
       ['p', 'Pagewright is not meant for children under 13, and we do not knowingly collect their information.'],
       ['h', 'Changes and contact'],

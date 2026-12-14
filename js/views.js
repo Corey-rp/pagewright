@@ -1,8 +1,8 @@
 // Page views. Each view renders into `main` and may return a cleanup function.
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
-  cloudMode, cloud, getUser, getAllPubs, getPub, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, canUseVisibility,
+  cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
+  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, canUseVisibility,
 } from './data.js';
 import { createSorter } from './sorter.js';
 import { openDownloadDialog } from './download.js';
@@ -12,9 +12,12 @@ import { Reader } from './reader.js';
 import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
+import { fileLimitMb } from './config.js';
+import { PLAN_FEATURES, planCardFeatures, isSoon } from './plans.js';
 import { formatPrice, buyPublication } from './sales.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
+import { accountSections } from './account.js';
 import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './socials.js';
 
 const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `${p.pages} page${p.pages === 1 ? '' : 's'}` : '')].filter(Boolean).join(', ');
@@ -162,89 +165,31 @@ export async function home(main) {
 }
 
 // ------------------------------------------------------------------ pricing
-// Paid plans are a draft: nothing can take payments yet, so their buttons are disabled.
-// Plans. Prices are per month; yearly billing takes 10% off. Paid plans are not on sale yet.
+// Plans. Prices are per month; yearly billing takes 10% off. Starter and Pro are paid by card
+// through Stripe (supabase/functions/pw-billing keeps its own copy of these prices: change both).
+// Team is arranged by email.
+const TEAM_MAIL = 'mailto:reupd.business@gmail.com?subject=Pagewright%20Team';
 const YEARLY_OFF = 0.10;
 const PLANS = [
   {
     id: 'free', name: 'Free', monthly: 0,
     pitch: 'Everything you need to publish and share, for personal projects and trying it out.',
-    features: [
-      'Publish as many books as you like',
-      'PDFs, photos, video and link pages',
-      'Share links, embeds and QR codes',
-      'Comments and pinned notes',
-      'Up to 3 collections on your profile',
-    ],
   },
   {
     id: 'starter', name: 'Starter', monthly: 9,
     pitch: 'For a small shop, club or newsletter that publishes every month.',
     lead: 'Everything in Free, plus:',
-    features: [
-      'Unlisted publications',
-      'Clickable links and page jumps',
-      'Unlimited collections',
-      'Reader statistics for the last 30 days',
-      'Files up to 100 MB each',
-    ],
   },
   {
     id: 'pro', name: 'Pro', monthly: 20, featured: true,
-    pitch: 'For creators who publish often and want the book to look like theirs.',
+    pitch: 'For creators who publish often and want private books and full statistics.',
     lead: 'Everything in Starter, plus:',
-    features: [
-      'Private publications',
-      'Full statistics: every page, where readers stop',
-      'Your own back cover, no Pagewright mark',
-      'Promo kit: share images for social posts',
-      'Files up to 500 MB each',
-    ],
   },
   {
     id: 'team', name: 'Team', monthly: 65,
-    pitch: 'For studios, shops and newsrooms of up to 5 people publishing under one name.',
+    pitch: 'For studios, shops and newsrooms that publish together. Set up by email.',
     lead: 'Everything in Pro, plus:',
-    features: [
-      '5 seats with editor and viewer roles',
-      'A shared library and team profile',
-      'Your logo and colours in the reader',
-      'Priority email support',
-    ],
   },
-];
-
-// The comparison table: [label, free, starter, pro, team]. true = included, false = not, text = the amount.
-const COMPARE = [
-  ['Publishing', [
-    ['Publications', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-    ['Largest file', '50 MB', '100 MB', '500 MB', '500 MB'],
-    ['PDF, photo, video and link pages', true, true, true, true],
-    ['Collections on your profile', '3', 'Unlimited', 'Unlimited', 'Unlimited'],
-    ['Clickable links and page jumps', false, true, true, true],
-  ]],
-  ['Sharing', [
-    ['Share links and embeds', true, true, true, true],
-    ['QR code for every book', true, true, true, true],
-    ['Promo kit for social posts', false, false, true, true],
-    ['Unlisted publications', false, true, true, true],
-    ['Private publications', false, false, true, true],
-  ]],
-  ['Statistics', [
-    ['Total views', true, true, true, true],
-    ['Views over time', false, '30 days', 'All time', 'All time'],
-    ['Reads for every page', false, false, true, true],
-    ['Where readers stop', false, false, true, true],
-  ]],
-  ['Branding', [
-    ['Your own back cover', false, false, true, true],
-    ['Your logo and colours in the reader', false, false, false, true],
-  ]],
-  ['Team and support', [
-    ['Seats', '1', '1', '1', '5'],
-    ['Editor and viewer roles', false, false, false, true],
-    ['Support', 'Help center', 'Email', 'Email', 'Priority email'],
-  ]],
 ];
 
 const PLAN_NAMES = { free: 'Free', starter: 'Starter', pro: 'Pro', team: 'Team' };
@@ -257,16 +202,18 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 const PRICING_FAQ = [
   ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
-  ['When can I get Starter, Pro or Team?', 'They are not on sale yet. Prices and features here may change before launch.'],
+  ['How do I pay?', 'Starter and Pro are paid by card through Stripe, monthly or yearly. Team is arranged by email: choose Contact us and we will set it up.'],
+  ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between Starter and Pro, pick the other plan there and the unused time on the old one is credited to you.'],
   ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
   ['What is the difference between unlisted and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
   ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books and large files you already have stay as they are, but new ones must fit the new plan.'],
 ];
 
 let yearlyBilling = false;
+const PENDING_PLAN = 'pw:plan';
 
 export async function pricing(main) {
-  setTitle('Pricing');
+  setTitle('Pricing', 'Pagewright plans: Free, Starter at $9 and Pro at $20 a month. Publish flipbooks, share them, embed them and sell them.');
   const user = cloudMode ? await getUser() : null;
   const current = user ? planOf(user) : null;
   const freeCta = user
@@ -275,7 +222,10 @@ export async function pricing(main) {
   const cta = (p) => {
     if (p.id === current) return '<button class="btn" type="button" disabled>Your plan</button>';
     if (p.id === 'free') return current ? '<button class="btn" type="button" disabled>Included</button>' : freeCta;
-    return '<button class="btn" type="button" disabled>Coming soon</button>';
+    if (p.id === 'team') return `<a class="btn" href="${TEAM_MAIL}">Contact us</a>`;
+    if (current === 'team') return '<button class="btn" type="button" disabled>Included</button>';
+    if (!cloudMode) return '<button class="btn" type="button" disabled>Needs an account</button>';
+    return `<button class="btn${p.featured ? ' btn--primary' : ''}" type="button" data-buy="${p.id}">${current && current !== 'free' ? `Switch to ${p.name}` : `Get ${p.name}`}</button>`;
   };
   const price = (p) => {
     if (!p.monthly) return { amount: '$0', per: 'for good', note: 'No card needed' };
@@ -293,10 +243,10 @@ export async function pricing(main) {
       <p class="plan__pitch">${p.pitch}</p>
       <div class="plan__cta">${cta(p)}</div>
       ${p.lead ? `<p class="plan__lead">${p.lead}</p>` : ''}
-      <ul class="plan__list">${p.features.map((f) => `<li>${f}</li>`).join('')}</ul>
+      <ul class="plan__list">${planCardFeatures(p.id).map((f) => `<li>${esc(f.text)}${f.soon ? ' <span class="soon">Coming soon</span>' : ''}</li>`).join('')}</ul>
     </section>`;
   };
-  const cell = (v) => (v === true ? `<span class="cmp__yes" role="img" aria-label="Included"></span>`
+  const cell = (v, soon) => (soon ? '<span class="soon">Coming soon</span>' : v === true ? `<span class="cmp__yes" role="img" aria-label="Included"></span>`
     : v === false ? '<span class="cmp__no" role="img" aria-label="Not included"></span>' : esc(v));
   const compare = () => `
     <table class="cmp">
@@ -305,9 +255,9 @@ export async function pricing(main) {
         const pr = price(p);
         return `<th scope="col" class="${p.featured ? 'is-featured' : ''}${p.id === current ? ' is-mine' : ''}"><span class="cmp__plan">${p.name}</span><span class="cmp__price">${pr.amount}${p.monthly ? '<small>/mo</small>' : ''}</span></th>`;
       }).join('')}</tr></thead>
-      ${COMPARE.map(([group, rows]) => `<tbody>
-        <tr class="cmp__group"><th scope="rowgroup" colspan="${PLANS.length + 1}">${group}</th></tr>
-        ${rows.map(([label, ...vals]) => `<tr><th scope="row">${label}</th>${vals.map((v, i) => `<td class="${PLANS[i].featured ? 'is-featured' : ''}">${cell(v)}</td>`).join('')}</tr>`).join('')}
+      ${PLAN_FEATURES.map((g) => `<tbody>
+        <tr class="cmp__group"><th scope="rowgroup" colspan="${PLANS.length + 1}">${g.section}</th></tr>
+        ${g.rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th>${PLANS.map((pl) => `<td class="${pl.featured ? 'is-featured' : ''}">${cell(r[pl.id], isSoon(r, pl.id))}</td>`).join('')}</tr>`).join('')}
       </tbody>`).join('')}
     </table>`;
   main.innerHTML = `
@@ -316,7 +266,7 @@ export async function pricing(main) {
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
       <div class="page-head__row">
-        <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics and room for bigger files.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+        <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics, clickable links and more.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
         <div class="billing">
           <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
         </div>
@@ -343,16 +293,50 @@ export async function pricing(main) {
     $('[data-compare-note]', main).textContent = yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.';
     trackEvent('pricing-billing', { yearly: yearlyBilling });
   });
+  const buy = async (plan, interval, btn) => {
+    if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Opening checkout...'; }
+    try {
+      await (await cloud()).startPlanCheckout(plan, interval);
+    } catch (err) {
+      toast(err.message || 'Could not open checkout.');
+      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; }
+    }
+  };
   main.addEventListener('click', (e) => {
     if (e.target.closest('.plan--free .btn')) trackEvent('pricing-cta', { plan: 'free', signedIn: !!user });
+    if (e.target.closest('.plan--team .btn')) trackEvent('pricing-cta', { plan: 'team', signedIn: !!user });
+    const btn = e.target.closest('[data-buy]');
+    if (!btn) return;
+    const plan = btn.dataset.buy;
+    const interval = yearlyBilling ? 'year' : 'month';
+    trackEvent('pricing-cta', { plan, interval, signedIn: !!user });
+    if (!user) {
+      // Sign in first; this page picks the purchase up again when they are back.
+      try { sessionStorage.setItem(PENDING_PLAN, JSON.stringify({ plan, interval, at: Date.now() })); } catch { /* storage blocked */ }
+      rememberReturn('#/pricing');
+      toast('Sign in or create a free account to continue');
+      location.hash = '#/signin';
+      return;
+    }
+    buy(plan, interval, btn);
   });
+  // Back from signing in with a plan chosen: carry on to checkout.
+  if (user) {
+    let pending = null;
+    try { pending = JSON.parse(sessionStorage.getItem(PENDING_PLAN) || 'null'); sessionStorage.removeItem(PENDING_PLAN); } catch { /* storage blocked */ }
+    if (pending && Date.now() - pending.at < 30 * 60 * 1000 && ['starter', 'pro'].includes(pending.plan) && pending.plan !== current
+        && (pending.interval === 'month' || pending.interval === 'year')) {
+      yearlyBilling = pending.interval === 'year';
+      buy(pending.plan, pending.interval, $(`[data-buy="${pending.plan}"]`, main));
+    }
+  }
 }
 
 // ------------------------------------------------------------------ explore
 const exploreState = { q: '', cat: 'All' };
 
 export async function explore(main) {
-  setTitle('Explore');
+  setTitle('Explore', 'Browse flipbooks published on Pagewright: magazines, catalogues, recipe books and portfolios you can read like print.');
   main.innerHTML = `
   <div class="wrap">
     <header class="page-head">
@@ -442,7 +426,7 @@ function pagesEditorHtml(limitMb) {
  * Wires the editor inside `root`. Items are new pages from media.js / links, or existing pages
  * ({ existing, type, thumbUrl, label, ... }) when editing. Returns { items, preparing, destroy }.
  */
-function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFile = () => {} } = {}) {
+function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => false, onFirstFile = () => {} } = {}) {
   const input = $('#file', root);
   const zone = $('.dropzone', root);
   const fileErrs = $('.file-errors', root);
@@ -568,6 +552,7 @@ export async function upload(main) {
     returnTo: '#/upload',
   }) : null;
   if (cloudMode && !user) return null;
+  const maxFileBytes = maxFileBytesFor(user);
   const limitMb = Math.round(maxFileBytes / 1024 / 1024);
 
   main.innerHTML = `
@@ -618,6 +603,7 @@ export async function upload(main) {
   const showError = (msg) => { errEl.textContent = msg; errEl.hidden = !msg; };
   const titleEl = $('#title', main);
   const ed = mountPagesEditor(main, {
+    maxFileBytes,
     isBusy: () => busy,
     onFirstFile: (f, fallback) => {
       if (titleEl.value) return;
@@ -716,6 +702,7 @@ export async function editPages(main, id) {
     main.innerHTML = `<div class="wrap gate"><h1>These pages cannot be edited.</h1><p>Older PDF uploads and standalone videos keep their pages as they are.</p><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
     return null;
   }
+  const maxFileBytes = maxFileBytesFor(user);
   const limitMb = Math.round(maxFileBytes / 1024 / 1024);
   const { items: initial, revoke } = await getEditablePages(p);
   main.innerHTML = `
@@ -740,7 +727,7 @@ export async function editPages(main, id) {
   const errEl = $('.form-error', main);
   const prog = $('.progress', main);
   let busy = false;
-  const ed = mountPagesEditor(main, { initial, isBusy: () => busy });
+  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy });
   // Warn before leaving mid-save, so a half-finished save can be retried from this tab.
   const guard = (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', guard);
@@ -781,7 +768,7 @@ export async function editPages(main, id) {
 export async function doc(main, id, paid = false) {
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) return notFound(main);
-  setTitle(p.title);
+  setTitle(p.title, p.description);
   const user = p.source === 'cloud' ? await getUser() : null;
   const isOwner = p.source === 'local' || (user && user.id === p.owner);
   const canShare = p.allowShare !== false && p.status !== 'draft' && p.visibility !== 'private';
@@ -1017,10 +1004,11 @@ export async function read(main, id, page, embed = false, pin = null) {
     if (embed) { main.innerHTML = '<p class="notice wrap">This publication is not available.</p>'; return null; }
     return notFound(main);
   }
-  setTitle(p.title);
+  setTitle(p.title, p.description);
+  const branding = await getBranding(p);
   const viewer = p.kind === 'video'
-    ? new VideoPlayer(main, p, { embed })
-    : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1), pin });
+    ? new VideoPlayer(main, p, { embed, branding })
+    : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1), pin, branding });
   viewer.init();
   return () => viewer.destroy();
 }
@@ -1442,10 +1430,10 @@ export async function settings(main) {
         <p class="kicker" id="plan-box-h">Your plan</p>
         <p class="plan-box__name"><span class="plan-badge plan-badge--${planOf({ profile: prof })}">${esc(planName({ profile: prof }))}</span></p>
         <p class="meta">${{
-          free: 'Publish and share as much as you like. Unlisted and private publications, statistics and bigger files come with paid plans.',
-          starter: 'Unlisted publications, clickable links, 30 days of statistics and files up to 100 MB.',
-          pro: 'Private and unlisted publications, full statistics, your own back cover and files up to 500 MB.',
-          team: 'Everything in Pro for up to 5 people publishing under one name.',
+          free: 'Publish and share as much as you like. Unlisted and private publications and statistics come with paid plans.',
+          starter: `Unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
+          pro: `Private and unlisted publications, full statistics, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
+          team: 'Everything in Pro, set up by email. Seats and shared libraries are coming soon.',
         }[planOf({ profile: prof })]}</p>
       </div>
       <a class="btn" href="#/pricing">Compare plans</a>
@@ -1530,6 +1518,7 @@ export async function settings(main) {
     toast('Signed out');
     location.hash = '#/';
   });
+  accountSections(main, c, prof);
   return null;
 }
 

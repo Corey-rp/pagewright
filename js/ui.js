@@ -112,6 +112,18 @@ export async function copyText(text) {
 
 export const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function setTitle(part) {
-  document.title = part ? `${part} | Pagewright` : 'Pagewright: PDFs that turn their own pages';
+const SITE_TITLE = 'Pagewright: PDFs that turn their own pages';
+const SITE_DESC = 'Pagewright turns PDFs, photos and video into page-turning flipbooks you can share, embed and read like print.';
+
+/** Sets the document title and, for crawlers that run scripts, the description and og/twitter tags. */
+export function setTitle(part, description = '') {
+  const title = part ? `${part} | Pagewright` : SITE_TITLE;
+  const desc = String(description || '').replace(/\s+/g, ' ').trim().slice(0, 200) || SITE_DESC;
+  document.title = title;
+  const set = (sel, value) => document.querySelector(sel)?.setAttribute('content', value);
+  set('meta[name="description"]', desc);
+  set('meta[property="og:title"]', title);
+  set('meta[property="og:description"]', desc);
+  set('meta[name="twitter:title"]', title);
+  set('meta[name="twitter:description"]', desc);
 }

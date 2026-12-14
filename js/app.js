@@ -4,6 +4,7 @@
 import * as views from './views.js';
 import * as dash from './dashboard.js';
 import * as content from './content.js';
+import { accountDeleted } from './account.js';
 import { gifMaker } from './gif.js';
 import { cloudMode, cloud } from './data.js';
 import { esc, toast, icon, $ } from './ui.js';
@@ -37,10 +38,13 @@ const routes = [
   [/^#\/(?:me|dashboard)\/?$/, () => views.me(main), 'me'],
   [/^#\/dashboard\/stats\/?$/, () => dash.stats(main), 'me'],
   [/^#\/dashboard\/stats\/([\w-]+)\/?$/, (m) => dash.stats(main, m[1]), 'me'],
+  [/^#\/dashboard\/branding\/?$/, () => dash.branding(main), 'me'],
   [/^#\/dashboard\/plan\/?$/, () => dash.plan(main), 'me'],
+  [/^#\/dashboard\/plan\/paid\/?$/, () => dash.plan(main, true), 'me'],
   [/^#\/dashboard\/collections\/?$/, () => dash.collections(main), 'me'],
   [/^#\/dashboard\/links\/([\w-]+)\/?$/, (m) => dash.links(main, m[1]), 'me'],
   [/^#\/settings\/?$/, () => views.settings(main), 'settings'],
+  [/^#\/account-deleted\/?$/, () => accountDeleted(main), ''],
   [/^#\/u\/([\w]+)\/?$/, (m) => views.profile(main, m[1]), ''],
 ];
 
@@ -111,6 +115,7 @@ function renderAccount(user) {
       <a href="#/dashboard/stats">Statistics</a>
       <a href="#/dashboard/sales">Sales</a>
       <a href="#/dashboard/purchases">Purchases</a>
+      <a href="#/dashboard/branding">Branding</a>
       ${user.profile?.handle ? `<a href="#/u/${esc(user.profile.handle)}">Public profile</a>` : ''}
       <a href="#/settings">Profile settings</a>
       <a href="#/pricing">Plans and pricing</a>

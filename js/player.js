@@ -4,12 +4,14 @@ import { icon, esc, siteBase, $ } from './ui.js';
 import { openShareDialog } from './share.js';
 import { addView, getPages, canDownload, getUser } from './data.js';
 import { openDownloadDialog } from './download.js';
+import { accentStyle } from './reader.js';
 
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 
 export class VideoPlayer {
-  constructor(host, pub, { embed = false } = {}) {
+  constructor(host, pub, { embed = false, branding = null } = {}) {
     this.host = host;
+    this.branding = branding;
     this.pub = pub;
     this.embed = embed;
     this.listeners = [];
@@ -26,12 +28,14 @@ export class VideoPlayer {
     if (this.destroyed) return;
     const docUrl = `${siteBase()}#/doc/${p.id}`;
     const btn = (name, label, ico) => `<button class="icon-btn" type="button" data-act="${name}" aria-label="${label}" title="${label}">${icon(ico)}</button>`;
+    const b = this.branding;
     this.host.innerHTML = `
-    <div class="reader reader--video ${this.embed ? 'reader--embed' : ''}" tabindex="-1" role="region" aria-label="Video: ${esc(p.title)}">
+    <div class="reader reader--video ${this.embed ? 'reader--embed' : ''}${b ? ' reader--branded' : ''}" tabindex="-1" role="region" aria-label="Video: ${esc(p.title)}"${b?.accent ? ` style="${esc(accentStyle(b.accent))}"` : ''}>
       <header class="reader-bar reader-top">
         ${this.embed ? '' : `<a class="icon-btn" href="#/doc/${esc(p.id)}" aria-label="Back to publication details" title="Back">${icon('arrow-left')}</a>`}
+        ${b?.logoUrl ? `<img class="reader-logo" src="${esc(b.logoUrl)}" alt="" decoding="async">` : ''}
         ${this.embed
-          ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="Open on Pagewright">${esc(p.title)}</a>`
+          ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="${b?.hideMark ? 'Open video' : 'Open on Pagewright'}">${esc(p.title)}</a>`
           : `<h1 class="reader-title">${esc(p.title)}</h1>`}
         <div class="reader-tools">
           ${p.allowShare !== false && p.visibility !== 'private' ? btn('share', 'Share', 'share') : ''}

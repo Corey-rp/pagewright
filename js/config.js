@@ -13,9 +13,17 @@
 export const SUPABASE_URL = 'https://uiizhptirvkfetqqdpfu.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_ix065WHZc31Z7cocdz1mYw_zSFJyTTa';
 
-// Largest single file the browser will upload in cloud mode. 50 MB is the Supabase free-tier
-// per-file limit and matches the "media" bucket's file_size_limit in the migration.
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+// Upload limits in cloud mode, in MB per file.
+// PLAN_FILE_MB is what each plan is meant to allow. SERVER_MAX_FILE_MB is what the storage buckets
+// really accept (50 MB on the Supabase free plan, set by file_size_limit in the migrations).
+// fileLimitMb() is the smaller of the two: the number to show and to enforce. To offer more,
+// raise the buckets (supabase/migrations/0014_file_limits.sql) and then SERVER_MAX_FILE_MB.
+export const PLAN_FILE_MB = { free: 50, starter: 100, pro: 500, team: 500 };
+export const SERVER_MAX_FILE_MB = 50;
+export const fileLimitMb = (plan) => Math.min(PLAN_FILE_MB[plan] ?? PLAN_FILE_MB.free, SERVER_MAX_FILE_MB);
+
+// The most any plan can upload today, in bytes.
+export const MAX_FILE_BYTES = SERVER_MAX_FILE_MB * 1024 * 1024;
 
 // Largest file accepted in local-only mode (it stays in this browser's storage).
 export const MAX_LOCAL_FILE_BYTES = 150 * 1024 * 1024;

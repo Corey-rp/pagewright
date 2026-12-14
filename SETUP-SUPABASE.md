@@ -190,12 +190,73 @@ delete from pagewright.purchases where not livemode;
 
 How access works: a book for sale is public, and its files live in the locked bucket. Anyone can open its cover and its free pages; the owner and buyers can open everything. A full refund in Stripe takes access back.
 
+## Plan billing (0013, Starter and Pro subscriptions)
+
+Readers and publishers can now buy the Starter and Pro plans on the Pricing page, monthly or yearly, paid by card through Stripe Checkout. The Stripe webhook switches `profiles.plan` on and off; nobody can set their own plan from the browser. Team stays "Contact us" (email). This needs the sales setup above (`app_secrets`, `PW_FUNCTIONS_SECRET`, `STRIPE_SECRET_KEY`, `PW_LIVE`, the webhook endpoint and its `STRIPE_WEBHOOK_SECRET`) to be done already. No products or prices are needed in the Stripe dashboard: the prices are in `supabase/functions/pw-billing/index.ts` (Starter $9 a month or $97.20 a year, Pro $20 a month or $216 a year) and must match the Pricing page in `js/views.js`.
+
+Do these steps in order:
+
+1. **Database.** In the SQL Editor, run `supabase/migrations/0013_billing.sql`. It is safe to run again. It adds the `subscriptions` table and the billing functions, and changes nothing outside the `pagewright` schema.
+
+2. **Restricted key permissions.** In Stripe, Developers > API keys, open the restricted key that is stored as `STRIPE_SECRET_KEY` and make sure it has at least these permissions (Write includes Read):
+   - Checkout Sessions: **Write**
+   - Customers: **Write**
+   - Subscriptions: **Write** (Read is enough to start plans, but moving between Starter and Pro cancels the old subscription, which needs Write)
+   - Customer portal / Billing Portal Sessions: **Write**
+   - The permissions you already gave for selling (Connect, Accounts, Transfers, Payment Intents, Charges and Refunds) stay as they are.
+
+   If a subscription change fails with a permissions message in the function logs, the log names the missing permission: add it (for example Invoices: Write) and try again. Changing a restricted key's permissions keeps its value, so the Supabase secret does not change.
+
+3. **Deploy the functions.** In Supabase, Edge Functions:
+   - deploy `pw-billing` (new) with "Verify JWT" **on**, pasting `supabase/functions/pw-billing/index.ts`
+   - redeploy `pw-stripe-webhook` with "Verify JWT" **off**, pasting the new `supabase/functions/pw-stripe-webhook/index.ts`
+   No new secrets are needed: both use the ones from the sales setup.
+
+4. **Webhook events.** In Stripe, Developers > Webhooks, open the endpoint for events **on your account** (the one that points to `pw-stripe-webhook` and has `STRIPE_WEBHOOK_SECRET`) and add these events. Keep the ones already there (`checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`):
+   - `customer.subscription.created`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+
+   Make sure you do this on the **live** endpoint (and on the test one if you test).
+
+5. **Customer portal.** In Stripe, Settings > Billing > Customer portal (in live mode: https://dashboard.stripe.com/settings/billing/portal), activate it and turn on: update payment methods, view invoice history, and cancel subscriptions (choose "at end of billing period"). Leave "update subscription / switch plan" **off**, and keep it off: the plan an account gets is worked out from the price charged, and a portal switch to some other price would not be honoured. Plan changes are done from the Pricing page. Save. Until the portal is saved in live mode, Manage billing shows an error.
+
+6. **Try it.** Signed in as a free account, open Pricing, choose Starter or Pro and pay. You are sent back to Dashboard > Plan, which shows "Payment received" and switches to the new plan within a few seconds. Check the Plan page shows the renewal date, and that Manage billing opens Stripe's billing page. To test without real money, use a Stripe test key with `PW_LIVE` unset and the `live` row absent from `app_secrets`, and card `4242 4242 4242 4242`. In live mode a real card is charged, so cancel your own test subscription afterwards in the portal (or refund it in the Stripe dashboard).
+
+How plans change: `active` and `trialing` switch the plan on. `past_due` leaves it as it is while Stripe retries the card. `canceled`, `unpaid` and `incomplete_expired` move the account back to Free. Cancelling in the portal keeps the plan until the end of the paid period. The owner account `37e65ac4-2457-4846-8371-1ea898b389af` always stays on Pro. A plan you set by hand in SQL (for example Team) is left alone until that account has a subscription of its own that ends.
+
+Moving between Starter and Pro: the buyer pays for the new plan in Checkout and the webhook then ends the old subscription at once, crediting the unused time to the customer's Stripe balance for the next invoice (it is not refunded to the card; refund from the Stripe dashboard if you prefer). To end a plan completely, cancel it in the portal.
+
+Test-mode and live-mode subscriptions are kept apart like sales are: only the mode the site is in (the `live` row in `app_secrets`) ever changes a plan.
+
+## Branding for Pro and Team (0015)
+
+Run `supabase/migrations/0015_branding.sql` in the SQL Editor. It is safe to run again. It adds branding columns to `pagewright.profiles`, a trigger that only lets Pro and Team accounts set them, and the `owner_branding()` function readers use. The logo is stored in the existing `pagewright-media` bucket under the owner's own folder, so no storage policy changes. Until it has run, the Branding page in the Dashboard says the update is needed and readers see the standard Pagewright reader.
+
+## Account export and deletion (0016)
+
+Run `supabase/migrations/0016_account_deletion.sql` in the SQL Editor. It is safe to run again. It adds two functions to the `pagewright` schema: `my_deletion_blockers()` (read-only) and `delete_my_data()`. Both act only on the signed-in user and run as `security definer` with an empty `search_path`; neither touches `auth.users`, so the sign-in shared with your other app stays.
+
+In Profile settings, people can then export their data as JSON (this works without 0016) and delete their Pagewright account. The site deletes their files first (under their own folder in `pagewright-media` and `pagewright-private`, as the user), then `delete_my_data()` removes their rows. Deleting is refused while a plan subscription is active, trialing, past due or unpaid, or while any of their publications has buyers (those buyers keep access; the person must email support). A connected Stripe seller account is not closed by this. Until 0016 has run, the delete button explains that the "0016 database update" is needed and nothing is deleted.
+
 ## Limits on the free plan
 
-- **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `MAX_FILE_BYTES` in `js/config.js` and `file_size_limit` in the migration. If you upgrade your plan, you can raise both.
+- **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.
 - **1 GB of storage in total** for the whole project, shared with your other app. A 20-page PDF typically takes 2 to 6 MB once published. Videos take their full size.
 - **Sign-in emails are rate limited.** Supabase's built-in mailer sends only a few emails per hour per project, and it is meant for testing. If people report that the link never arrived, connect your own email provider under **Authentication > Emails > SMTP Settings** (Resend, Postmark, Brevo and others have free tiers). Your other app shares this limit.
 - Free projects **pause after a week without activity**. Open the dashboard and choose **Restore** to wake one up.
+
+## Raising upload limits
+
+Pagewright's plans are meant to allow 50 MB on Free, 100 MB on Starter and 500 MB on Pro and Team (`PLAN_FILE_MB` in `js/config.js`). Today every plan shows and enforces 50 MB, because the storage buckets and the Supabase free plan stop there (`SERVER_MAX_FILE_MB`). The app shows the smaller of the two numbers, so nothing promises more than the server accepts.
+
+To offer more:
+
+1. Move the project to a Supabase plan that allows uploads above 50 MB (Pro or higher), and raise the global limit under **Storage > Settings** if it is lower than you need.
+2. Run `supabase/migrations/0014_file_limits.sql`. It raises `file_size_limit` on both buckets (`pagewright-media` and `pagewright-private`) to 500 MB.
+3. Raise `SERVER_MAX_FILE_MB` in `js/config.js` (for example to 500). The pricing page, Dashboard plan page, help topics and upload check pick up the new numbers by themselves.
+
+The buckets apply one limit to everyone. The per-plan limit (100 MB on Starter) is enforced in the browser only, so someone calling the API directly could upload up to the bucket limit.
 
 ## Video formats
 
