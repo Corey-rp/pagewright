@@ -3,3 +3,4 @@ pdfjs-dist 6.5.438 (Apache-2.0) https://github.com/mozilla/pdf.js - legacy ES mo
 supabase-js 2.120.0 (MIT) https://github.com/supabase/supabase-js - UMD build dist/umd/supabase.js from npm @supabase/supabase-js@2.120.0, loaded only in cloud mode (exposes window.supabase).
 pdf-lib 1.17.1 (MIT) https://github.com/Hopding/pdf-lib - UMD build dist/pdf-lib.min.js from npm pdf-lib@1.17.1, loaded only when a book is downloaded as PDF (exposes window.PDFLib).
 qrcode-generator 2.0.4 (MIT) https://github.com/kazuhikoarase/qrcode-generator - ES module dist/qrcode.mjs from npm qrcode-generator@2.0.4 (sha512 checked), used for share QR codes.
+gifenc 1.0.3 (MIT) https://github.com/mattdesl/gifenc - ES module dist/gifenc.esm.js from npm gifenc@1.0.3 (sha512 checked), loaded only by the GIF maker.

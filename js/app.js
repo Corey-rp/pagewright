@@ -1,9 +1,10 @@
 // Entry point: a tiny hash router plus the header's account menu.
 // Routes: #/, #/explore, #/upload, #/doc/:id, #/read/:id[/page], #/embed/:id,
-//         #/signin, #/me, #/settings, #/u/:handle
+//         #/gif/:id, #/signin, #/me, #/settings, #/u/:handle
 import * as views from './views.js';
 import * as dash from './dashboard.js';
 import * as content from './content.js';
+import { gifMaker } from './gif.js';
 import { cloudMode, cloud } from './data.js';
 import { esc, toast, icon, $ } from './ui.js';
 import { trackView } from './analytics.js';
@@ -27,6 +28,7 @@ const routes = [
   [/^#\/dashboard\/sales\/?$/, () => dash.sales(main), 'dashboard'],
   [/^#\/dashboard\/purchases\/?$/, () => dash.purchases(main), 'dashboard'],
   [/^#\/edit\/([\w-]+)\/?$/, (m) => views.editPages(main, m[1]), 'upload'],
+  [/^#\/gif\/([\w-]+)\/?$/, (m) => gifMaker(main, m[1]), 'me'],
   [/^#\/read\/([\w-]+)(?:\/(\d+))?(?:\/c\/([\w-]+))?\/?$/, (m) => views.read(main, m[1], m[2], false, m[3]), 'reader'],
   [/^#\/embed\/([\w-]+)(?:\/(\d+))?\/?$/, (m) => views.read(main, m[1], m[2], true), 'embed'],
   [/^#\/signin\/new-password\/?$/, () => views.newPassword(main), 'signin'],
@@ -151,6 +153,7 @@ const MENUS = {
       ['link', 'Clickable links', 'Send readers to your shop or another page', '#/help/links'],
       ['play', 'Video and media', 'YouTube, Vimeo, Spotify and your own video', '#/help/file-types'],
       ['image', 'Promo kit', 'Share images made from your cover', '#/help/promo-kit'],
+      ['play', 'GIF maker', 'Animated GIFs of your pages for posts', '#/help/gif'],
       ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
       ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
       ['lock', 'Privacy', 'Public, unlisted or private', '#/help/visibility'],
@@ -253,7 +256,7 @@ async function start() {
       c.onAuthChange((user) => {
         renderAccount(user);
         // Views that depend on who is signed in are redrawn.
-        if (/^#\/(upload|edit|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
+        if (/^#\/(upload|edit|gif|me|settings|signin|doc|u)\b/.test(location.hash)) router(true);
       });
       if (authError) toast(`Sign-in failed: ${authError}`);
       if (c.getUser()) {

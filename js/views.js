@@ -815,6 +815,7 @@ export async function doc(main, id, paid = false) {
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && isOwner ? '<a class="btn" href="#/me">Edit</a>' : ''}
         ${isOwner && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
+        ${isOwner && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
         ${isOwner ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
@@ -1279,6 +1280,7 @@ export async function me(main) {
           ${p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
           <a class="btn btn--small" href="#/dashboard/stats/${esc(p.id)}">Statistics</a>
           ${p.status !== 'draft' ? '<button class="btn btn--small" type="button" data-promo>Promo kit</button>' : ''}
+          ${p.status !== 'draft' && p.kind !== 'video' ? `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF</a>` : ''}
           <button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>
         </div>
         <form class="form mine__form" hidden novalidate>

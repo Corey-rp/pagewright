@@ -275,6 +275,7 @@ const HELP = [
     ['share-link', 'Sharing a link', 'Every publication page has a Share section with its link and buttons for common networks. To share a particular page, open the book at that page and copy the address from your browser.'],
     ['embed', 'Embedding on your website', 'Copy the embed code from the Share section and paste it into your site as HTML. The embed is a full reader that adjusts to its width.'],
     ['downloads', 'Letting readers download', 'Allow download in the publication settings lets readers save a PDF of the book, and the original file when it is one PDF or one video. You can always download your own.'],
+    ['gif', 'Making a GIF of your pages', 'Choose Make a GIF on your publication page or next to it in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
     ['promo-kit', 'Using the promo kit', 'On Pro, choose Promo kit next to a publication in your Dashboard. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
   ]],
   ['privacy', 'Privacy and visibility', [
