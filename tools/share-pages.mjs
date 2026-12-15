@@ -47,7 +47,7 @@ const publicUrl = (path) => `${URL_BASE}/storage/v1/object/public/${BUCKET}/${pa
 
 // Same query as listPubs() in js/cloud.js: published and public only. price_cents is read so
 // books for sale (whose covers are locked) fall back to the site card.
-const BASE_COLS = 'id, title, description, cover_path, status, visibility, profiles!publications_owner_fkey(handle, display_name)';
+const BASE_COLS = 'id, kind, title, description, cover_path, status, visibility, profiles!publications_owner_fkey(handle, display_name)';
 async function fetchRows(cols) {
   const q = `select=${encodeURIComponent(cols)}&status=eq.published&visibility=eq.public&order=created_at.desc&limit=1000`;
   return fetch(`${URL_BASE}/rest/v1/publications?${q}`, {
@@ -71,7 +71,8 @@ function page(r) {
   const prof = (Array.isArray(r.profiles) ? r.profiles[0] : r.profiles) || {};
   const publisher = clean(prof.display_name || prof.handle || 'Independent');
   const title = clean(r.title) || 'Untitled';
-  const desc = trim(clean(r.description) || `A flipbook by ${publisher} on Pagewright`, 200);
+  const isVideo = r.kind === 'video';
+  const desc = trim(clean(r.description) || `A ${isVideo ? 'video' : 'flipbook'} by ${publisher} on Pagewright`, 200);
   const image = `${SITE}p/${id}/card.jpg`;
   const alt = `Cover of ${title}`;
   const share = `${SITE}p/${id}/`;
@@ -85,7 +86,7 @@ function page(r) {
   <title>${esc(full)}</title>
   <meta name="description" content="${esc(desc)}">
   <link rel="canonical" href="${read}">
-  <meta property="og:type" content="book">
+  <meta property="og:type" content="${isVideo ? 'video.other' : 'book'}">
   <meta property="og:site_name" content="Pagewright">
   <meta property="og:title" content="${esc(title)}">
   <meta property="og:description" content="${esc(desc)}">
@@ -110,7 +111,7 @@ function page(r) {
 </head>
 <body>
   <h1>${esc(title)}</h1>
-  <p><a href="../../#/read/${id}">Open this book on Pagewright</a></p>
+  <p><a href="../../#/read/${id}">${isVideo ? 'Watch this video' : 'Open this book'} on Pagewright</a></p>
 </body>
 </html>
 `;

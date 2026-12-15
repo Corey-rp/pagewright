@@ -19,7 +19,7 @@ const cta = `<section class="content-cta">
 // ------------------------------------------------------------------ features
 const FEATURE_GROUPS = [
   {
-    id: 'publish', title: 'Publish from what you already have', img: 'images/open-book-chair.jpg',
+    id: 'publish', title: 'Publish from what you already have', img: 'images/open-book-chair.jpg', w: 1400, h: 2100,
     alt: 'A photo book lying open on an upholstered chair',
     items: [
       ['PDFs, photos and video', 'Drop in a PDF, a folder of photos or a short video. Pages are prepared in your browser, so big files never wait on a server to convert.'],
@@ -29,7 +29,7 @@ const FEATURE_GROUPS = [
     ],
   },
   {
-    id: 'read', title: 'A reader people enjoy', img: 'images/samples/t2.jpg', alt: 'A rocky coastline and town by the sea, from the Saltwater Towns sample magazine',
+    id: 'read', title: 'A reader people enjoy', img: 'images/samples/t2.jpg', w: 1200, h: 900, alt: 'A rocky coastline and town by the sea, from the Saltwater Towns sample magazine',
     items: [
       ['Real page turns', 'Pages curl and turn like paper, with an optional page sound. A single page on phones, a spread on wider screens.'],
       ['Scroll mode', 'Readers who prefer it can switch to one long column of pages.'],
@@ -55,7 +55,7 @@ const FEATURE_GROUPS = [
     ],
   },
   {
-    id: 'stats', title: 'See what gets read', img: 'images/samples/c3.jpg', alt: 'A white mug on a blue backdrop, from the Low Tide Pottery sample catalogue',
+    id: 'stats', title: 'See what gets read', img: 'images/samples/c3.jpg', w: 1200, h: 800, alt: 'A white mug on a blue backdrop, from the Low Tide Pottery sample catalogue',
     items: [
       ['Views', 'A running count for every publication, on every plan.'],
       ['Readers over time', 'Readers per day, how many pages they read and how long they stay.', 'Starter'],
@@ -75,13 +75,13 @@ export function features(main) {
     </header>
     ${FEATURE_GROUPS.map((g, i) => `
     <section class="feat${g.img ? ' feat--img' : ''}${i % 2 ? ' feat--flip' : ''}" id="${g.id}" aria-labelledby="f-${g.id}">
-      ${g.img ? `<img class="feat__img" src="${g.img}" alt="${esc(g.alt)}" loading="lazy">` : ''}
+      ${g.img ? `<img class="feat__img" src="${g.img}" alt="${esc(g.alt)}" width="${g.w}" height="${g.h}" loading="lazy" decoding="async">` : ''}
       <div class="feat__body">
         <h2 id="f-${g.id}">${g.title}</h2>
         <dl class="feat__list">${g.items.map(([t, d, plan]) => `<div><dt>${t}${tag(plan)}</dt><dd>${d}</dd></div>`).join('')}</dl>
       </div>
     </section>`).join('')}
-    <p class="meta content-note">Starter and Pro features are marked; the rest is on every plan. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
+    <p class="meta content-note">Features marked Starter or Pro are also on every plan above, Team included; the rest is on every plan. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
     ${cta}
   </div>`;
   return null;
@@ -90,42 +90,45 @@ export function features(main) {
 // ------------------------------------------------------------------ use cases
 const CASES = [
   {
-    slug: 'magazines', name: 'Magazines and zines', img: 'images/samples/t1.jpg', alt: 'The cover of the Saltwater Towns sample travel magazine',
+    slug: 'magazines', name: 'Magazines and zines', img: 'images/open-magazine-table.jpg', w: 1400, h: 2100, alt: 'A magazine lying open on a wooden table next to a potted plant',
     lede: 'Give every issue a home on the web that reads like the printed one.',
-    points: ['Publish the print PDF as it is, spreads and all.', 'Group issues into a collection per year or series.', 'Embed the latest issue on your own site.', 'See which features readers finish and where they stop.'],
+    points: ['Publish each issue from the PDF you already send to print.', 'Group issues into a collection per year or series.', 'Embed the latest issue on your own site.', ['See which features readers finish and where they stop.', 'Pro']],
     steps: ['Export the print PDF with single pages, not spreads.', 'Publish it and add it to your issues collection.', 'Share the link in your newsletter and social posts.'],
   },
   {
-    slug: 'catalogues', name: 'Catalogues and lookbooks', img: 'images/samples/c1.jpg', alt: 'The cover of the Low Tide Pottery sample catalogue',
+    slug: 'catalogues', name: 'Catalogues and lookbooks', img: 'images/samples/c1.jpg', w: 1200, h: 1387, alt: 'The cover of the Low Tide Pottery sample catalogue',
     lede: 'Let customers browse the season like a printed catalogue, then buy in one click.',
-    points: ['Draw links over products that go straight to your shop.', 'Turn off downloads if you prefer customers stay online.', 'Use the promo kit for launch posts.', 'Unlisted previews for wholesale buyers.'],
-    steps: ['Publish the catalogue PDF or product photos.', 'Open Links in your dashboard and draw a box over each product.', 'Share the link, or embed it on your shop homepage.'],
+    points: [['Draw links over products that go straight to your shop.', 'Starter'], 'Turn off downloads if you prefer customers stay online.', ['Use the promo kit for launch posts.', 'Pro'], ['Unlisted previews for wholesale buyers.', 'Starter']],
+    steps: ['Publish the catalogue PDF or product photos.', ['Open Links in your dashboard and draw a box over each product.', 'Starter'], 'Share the link, or embed it on your shop homepage.'],
   },
   {
-    slug: 'food', name: 'Menus and recipe books', img: 'images/samples/r1.jpg', alt: 'The cover of the Weeknight Table sample recipe book',
+    slug: 'food', name: 'Menus and recipe books', img: 'images/samples/r1.jpg', w: 1200, h: 1583, alt: 'The cover of the Weeknight Table sample recipe book',
     lede: 'A menu or recipe collection that guests can flip through on their phone.',
-    points: ['Pages read well on phones, one at a time.', 'Swap pages when the menu changes and keep the same link and QR code.', 'Link dishes to your booking or ordering page.', 'Add a short video page from YouTube or Vimeo.'],
+    points: ['Pages read well on phones, one at a time.', 'Swap pages when the menu changes and keep the same link and QR code.', ['Link dishes to your booking or ordering page.', 'Starter'], 'Add a short video page from YouTube or Vimeo.'],
     steps: ['Publish the menu as a PDF or photos.', 'Print the publication link on table cards.', 'Use Edit pages to replace pages when the menu changes.'],
   },
   {
-    slug: 'portfolios', name: 'Portfolios', img: 'images/open-book-chair.jpg', alt: 'A photo book lying open on an upholstered chair',
+    slug: 'portfolios', name: 'Portfolios', img: 'images/open-book-chair.jpg', w: 1400, h: 2100, alt: 'A photo book lying open on an upholstered chair',
     lede: 'Show work as a sequence, the way you would hand someone a printed book.',
-    points: ['Photos keep their quality and can be zoomed.', 'Private drafts that only you can open.', 'Unlisted versions tailored to one client.', 'A profile page with all your books, sorted into collections.'],
-    steps: ['Add your images in the order you want them seen.', 'Keep it private while you work on it.', 'Make it public or unlisted when it is ready to send.'],
+    points: ['Photos keep their quality and can be zoomed.', ['Private drafts that only you can open.', 'Pro'], ['Unlisted versions tailored to one client.', 'Starter'], 'A profile page with all your books, sorted into collections.'],
+    steps: ['Add your images in the order you want them seen.', ['Keep it private while you work on it.', 'Pro'], 'Make it public or unlisted when it is ready to send.'],
   },
   {
-    slug: 'property', name: 'Property brochures', img: 'images/open-magazine-table.jpg', alt: 'A magazine lying open on a wooden table next to a potted plant',
+    slug: 'property', name: 'Property brochures', img: 'images/samples/t1.jpg', w: 1200, h: 674, alt: 'Colourful houses along the shore of a coastal town, from the Saltwater Towns sample magazine',
     lede: 'Brochures for homes and developments that buyers can open from any listing.',
-    points: ['One link per property for listings, emails and QR codes.', 'Link floor plans and booking forms from the page.', 'Unlisted brochures for off-market homes.', 'See how many people opened each brochure.'],
-    steps: ['Publish the brochure PDF.', 'Draw links to the viewing booking page.', 'Add the link to the listing and the window card.'],
+    points: ['One link per property for listings, emails and QR codes.', ['Link floor plans and booking forms from the page.', 'Starter'], ['Unlisted brochures for off-market homes.', 'Starter'], 'See how many people opened each brochure.'],
+    steps: ['Publish the brochure PDF.', ['Draw links to the viewing booking page.', 'Starter'], 'Add the link to the listing and the window card.'],
   },
   {
-    slug: 'schools', name: 'Schools and newsletters', img: 'images/hero-magazine-coffee.jpg', alt: 'An open magazine beside a cup of black coffee and white tulips on a pale table',
+    slug: 'schools', name: 'Schools and newsletters', img: 'images/hero-magazine-coffee.jpg', w: 2200, h: 1467, alt: 'An open magazine beside a cup of black coffee and white tulips on a pale table',
     lede: 'Newsletters, prospectuses and yearbooks families can read anywhere.',
-    points: ['Free to publish and free to read, with no app.', 'Unlisted newsletters for families only.', 'Comments can be switched off per publication.', 'A collection for each school year.'],
-    steps: ['Publish the newsletter PDF.', 'Choose Unlisted if it is for families only.', 'Send the link in your usual email.'],
+    points: ['Publishing is free on every plan, and families read without an app or account.', ['Unlisted newsletters for families only.', 'Starter'], 'Comments can be switched off per publication.', 'A collection for each school year.'],
+    steps: ['Publish the newsletter PDF.', ['Choose Unlisted if it is for families only.', 'Starter'], 'Send the link in your usual email.'],
   },
 ];
+
+// A use-case line is text, or [text, plan] for a paid feature, tagged like the Features page.
+const caseLine = (p) => (Array.isArray(p) ? `${p[0]}${tag(p[1])}` : p);
 
 export function useCases(main, slug = null) {
   const c = slug ? CASES.find((x) => x.slug === slug) : null;
@@ -140,7 +143,7 @@ export function useCases(main, slug = null) {
         <p>Magazines, catalogues, menus, portfolios, brochures and newsletters. Here is how people use Pagewright for each.</p>
       </header>
       <ul class="cases">${CASES.map((x) => `<li><a class="case" href="#/use-cases/${x.slug}">
-        <img src="${x.img}" alt="" loading="lazy">
+        <img src="${x.img}" alt="" width="${x.w}" height="${x.h}" loading="lazy" decoding="async">
         <span class="case__name">${x.name}</span>
         <span class="case__lede">${x.lede}</span></a></li>`).join('')}</ul>
       ${cta}
@@ -158,11 +161,11 @@ export function useCases(main, slug = null) {
           <p class="case-page__lede">${c.lede}</p>
           <a class="btn btn--primary" href="#/upload">Publish yours</a>
         </div>
-        <img src="${c.img}" alt="${esc(c.alt)}">
+        <img src="${c.img}" alt="${esc(c.alt)}" width="${c.w}" height="${c.h}">
       </header>
       <div class="case-page__cols">
-        <section aria-labelledby="cp-why"><h2 id="cp-why">What helps</h2><ul class="ticks">${c.points.map((p) => `<li>${p}</li>`).join('')}</ul></section>
-        <section aria-labelledby="cp-how"><h2 id="cp-how">Set it up</h2><ol class="case-steps">${c.steps.map((p) => `<li>${p}</li>`).join('')}</ol></section>
+        <section aria-labelledby="cp-why"><h2 id="cp-why">What helps</h2><ul class="ticks">${c.points.map((p) => `<li>${caseLine(p)}</li>`).join('')}</ul></section>
+        <section aria-labelledby="cp-how"><h2 id="cp-how">Set it up</h2><ol class="case-steps">${c.steps.map((p) => `<li>${caseLine(p)}</li>`).join('')}</ol></section>
       </div>
       <nav class="case-page__more" aria-label="More use cases"><p class="kicker">More use cases</p>
         <ul>${CASES.filter((x) => x !== c).map((x) => `<li><a href="#/use-cases/${x.slug}">${x.name}</a></li>`).join('')}</ul></nav>
@@ -206,7 +209,7 @@ const GUIDES = [
     body: [
       ['p', 'The Statistics page in your dashboard shows how people read, not only how many opened a link.'],
       ['h', 'Views and readers'],
-      ['p', 'A view is counted each time someone opens a publication. A reader is a visit that turned to at least one page. Your own visits are never counted.'],
+      ['p', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits are never counted.'],
       ['h', 'Pages read and time'],
       ['p', 'Pages per reader and time per reader are averages over the period you choose. A short time with many pages often means people are skimming for something specific.'],
       ['h', 'Where readers stop'],
@@ -214,7 +217,7 @@ const GUIDES = [
       ['h', 'Days follow UTC'],
       ['p', 'Days start at midnight UTC, so late evening readers in the Americas count toward the next day.'],
       ['h', 'Take it into a spreadsheet'],
-      ['p', 'On Starter and Pro, choose Download CSV at the top of the Statistics page. The file holds the same numbers for the period you picked: each publication, readers per day and, on Pro, readers on each page.'],
+      ['p', 'On Starter, Pro and Team, choose Download CSV at the top of the Statistics page. The file holds the same numbers for the period you picked: each publication, readers per day and, on Pro and Team, readers on each page.'],
     ],
   },
   {
@@ -296,7 +299,7 @@ const HELP = [
   ]],
   ['stats', 'Statistics', [
     ['what-counts', 'What counts as a view or a reader?', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits and private publications are not counted.'],
-    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro adds all-time history, readers on each page and where readers stop. On Starter and Pro, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
+    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro and Team add all-time history, readers on each page and where readers stop. On Starter, Pro and Team, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
     ['privacy-stats', 'Do statistics track readers?', 'No. Statistics store which pages were shown during a visit and how long it lasted. No account, IP address or browser details are kept with them.'],
   ]],
   ['collections', 'Collections and links', [

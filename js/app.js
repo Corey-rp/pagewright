@@ -77,11 +77,12 @@ async function router(force = false) {
   document.body.classList.toggle('is-reader', mode === 'reader');
   document.body.classList.toggle('is-embed', mode === 'embed');
   document.querySelectorAll('[data-nav]').forEach((a) => {
-    if (a.dataset.nav === mode || (a.dataset.navGroup || '').split(' ').includes(mode)) a.setAttribute('aria-current', 'page');
+    if (mode && (a.dataset.nav === mode || (a.dataset.navGroup || '').split(' ').includes(mode))) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   closeMenu();
   closeDrops();
+  closeMobileNav();
   window.scrollTo(0, 0);
 
   try {
@@ -258,6 +259,35 @@ document.querySelectorAll('.nav-drop').forEach((drop) => {
   drop.querySelectorAll('.nav-drop__panel a').forEach((a) => a.addEventListener('click', () => set(false)));
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.nav-drop')) closeDrops(); });
+
+// Mobile menu (960px and below): one button shows the links the header has no room for.
+const navToggle = $('#nav-toggle');
+const mobileNav = $('#mobile-nav');
+function closeMobileNav(refocus = false) {
+  if (!navToggle || !mobileNav || mobileNav.hidden) return;
+  mobileNav.hidden = true;
+  navToggle.setAttribute('aria-expanded', 'false');
+  if (refocus) navToggle.focus();
+}
+if (navToggle && mobileNav) {
+  navToggle.addEventListener('click', () => {
+    const open = mobileNav.hidden;
+    if (!open) { closeMobileNav(); return; }
+    closeMenu();
+    closeDrops();
+    mobileNav.hidden = false;
+    navToggle.setAttribute('aria-expanded', 'true');
+    $('a', mobileNav)?.focus();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !mobileNav.hidden) closeMobileNav(true);
+  });
+  document.addEventListener('click', (e) => {
+    if (!mobileNav.contains(e.target) && !navToggle.contains(e.target)) closeMobileNav();
+  });
+  mobileNav.addEventListener('click', (e) => { if (e.target.closest('a')) closeMobileNav(); });
+  matchMedia('(min-width: 961px)').addEventListener('change', (e) => { if (e.matches) closeMobileNav(); });
+}
 
 // Footer copy depends on where publications are stored.
 const footerNote = $('#footer-note');

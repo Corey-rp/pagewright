@@ -32,12 +32,12 @@
     "imports": {
       "./js/account.js": "./js/account.js?v=59003b2212",
       "./js/analytics.js": "./js/analytics.js?v=96c1f4d366",
-      "./js/app.js": "./js/app.js?v=d99393f7d7",
+      "./js/app.js": "./js/app.js?v=c07d7c4fb6",
       "./js/cloud.js": "./js/cloud.js?v=49dfbda420",
       "./js/config.js": "./js/config.js?v=036ec666f9",
-      "./js/content.js": "./js/content.js?v=7fe6e64fe4",
+      "./js/content.js": "./js/content.js?v=e9223fd542",
       "./js/csv.js": "./js/csv.js?v=1cde872672",
-      "./js/dashboard.js": "./js/dashboard.js?v=331cd2f0f9",
+      "./js/dashboard.js": "./js/dashboard.js?v=90882c865a",
       "./js/data.js": "./js/data.js?v=ca647bc8e8",
       "./js/download.js": "./js/download.js?v=64773384b6",
       "./js/embeds.js": "./js/embeds.js?v=bc9ff87e0d",
@@ -50,21 +50,21 @@
       "./js/player.js": "./js/player.js?v=abd15023f3",
       "./js/promo.js": "./js/promo.js?v=8329eb1233",
       "./js/qr.js": "./js/qr.js?v=afe1700250",
-      "./js/reader.js": "./js/reader.js?v=5f814b826b",
+      "./js/reader.js": "./js/reader.js?v=c6994d695c",
       "./js/readstats.js": "./js/readstats.js?v=50d03bd5c0",
       "./js/sales.js": "./js/sales.js?v=9d3e05c50a",
-      "./js/share.js": "./js/share.js?v=30e75dcff3",
+      "./js/share.js": "./js/share.js?v=891333b5b0",
       "./js/socials.js": "./js/socials.js?v=6bb0b21dd3",
       "./js/sorter.js": "./js/sorter.js?v=88f3dbb652",
       "./js/sound.js": "./js/sound.js?v=2ec97a5089",
       "./js/store.js": "./js/store.js?v=08ddd281d1",
       "./js/ui.js": "./js/ui.js?v=033891a3c8",
-      "./js/views.js": "./js/views.js?v=973ebfab5b"
+      "./js/views.js": "./js/views.js?v=2a7d5db812"
     }
   }
   </script>
-  <link rel="stylesheet" href="css/styles.css?v=771c3f6d9c">
-  <link rel="modulepreload" href="js/app.js?v=d99393f7d7">
+  <link rel="stylesheet" href="css/styles.css?v=4a85df3ad3">
+  <link rel="modulepreload" href="js/app.js?v=c07d7c4fb6">
   <!-- stamp:end -->
   <script type="application/ld+json">
   {
@@ -78,7 +78,8 @@
     "offers": [
       { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
       { "@type": "Offer", "name": "Starter", "price": "9", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "9", "priceCurrency": "USD", "unitText": "MONTH" } },
-      { "@type": "Offer", "name": "Pro", "price": "20", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "20", "priceCurrency": "USD", "unitText": "MONTH" } }
+      { "@type": "Offer", "name": "Pro", "price": "20", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "20", "priceCurrency": "USD", "unitText": "MONTH" } },
+      { "@type": "Offer", "name": "Team", "price": "79", "priceCurrency": "USD", "priceSpecification": { "@type": "UnitPriceSpecification", "price": "79", "priceCurrency": "USD", "unitText": "MONTH" } }
     ]
   }
   </script>
@@ -106,8 +107,21 @@
         </div>
         <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish</a>
         <div class="account" id="account"></div>
+        <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav"><span class="vh">Menu</span><svg class="icon icon--menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><svg class="icon icon--close" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </nav>
     </div>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Menu" hidden>
+      <div class="mobile-nav__inner">
+        <ul>
+          <li><a href="#/explore" data-nav="explore">Explore</a></li>
+          <li><a href="#/features" data-nav="features">Features</a></li>
+          <li><a href="#/use-cases" data-nav="use-cases">Use cases</a></li>
+          <li><a href="#/pricing" data-nav="pricing">Pricing</a></li>
+          <li><a href="#/resources" data-nav="resources">Resources</a></li>
+          <li><a href="#/help" data-nav="help">Help center</a></li>
+        </ul>
+      </div>
+    </nav>
   </header>
 
   <main id="main" tabindex="-1">

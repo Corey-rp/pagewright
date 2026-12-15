@@ -422,6 +422,8 @@ export async function team(main) {
 
   const panel = ({ r, members, invites }) => {
     const isOwner = r.role === 'owner';
+    // Several teams can show on one page: ids carry the team id so labels and headings stay unique.
+    const k = `-${String(r.team_id).replace(/[^\w-]/g, '')}`;
     const free = Math.max(0, r.seat_limit - r.seats_used);
     const paused = !r.active
       ? `<p class="mode-note" role="note"><span>${isOwner
@@ -436,24 +438,24 @@ export async function team(main) {
     return `<section class="team-panel" data-team="${esc(r.team_id)}">
       <header class="dash__head">
         <p class="kicker">${esc(ROLE_LABEL[r.role] || r.role)}</p>
-        <h1>${esc(r.name)}</h1>
+        <h2>${esc(r.name)}</h2>
         <p>${r.active ? `<a class="text-link" href="#/t/${esc(r.handle)}">View the team page</a>, #/t/${esc(r.handle)}` : 'Paused'}</p>
       </header>
       ${paused}
       ${r.active ? `
       ${isOwner ? `
-      <section class="dash__section" aria-labelledby="h-details">
-        <h2 id="h-details">Team details</h2>
+      <section class="dash__section" aria-labelledby="h-details${k}">
+        <h3 id="h-details${k}">Team details</h3>
         <form class="form team-details" novalidate>
-          <div class="field"><label for="td-name">Team name</label><input id="td-name" name="name" type="text" maxlength="80" required value="${esc(r.name)}"></div>
-          <div class="field"><label for="td-handle">Team address</label><input id="td-handle" name="handle" type="text" maxlength="30" required value="${esc(r.handle)}" autocomplete="off" spellcheck="false" autocapitalize="none"></div>
-          <div class="field"><label for="td-bio">About the team</label><textarea id="td-bio" name="bio" maxlength="280">${esc(r.bio || '')}</textarea><span class="hint">Up to 280 characters, shown on the team page.</span></div>
+          <div class="field"><label for="td-name${k}">Team name</label><input id="td-name${k}" name="name" type="text" maxlength="80" required value="${esc(r.name)}"></div>
+          <div class="field"><label for="td-handle${k}">Team address</label><input id="td-handle${k}" name="handle" type="text" maxlength="30" required value="${esc(r.handle)}" autocomplete="off" spellcheck="false" autocapitalize="none"></div>
+          <div class="field"><label for="td-bio${k}">About the team</label><textarea id="td-bio${k}" name="bio" maxlength="280">${esc(r.bio || '')}</textarea><span class="hint">Up to 280 characters, shown on the team page.</span></div>
           <p class="form-error" role="alert" hidden></p>
           <div><button class="btn btn--primary btn--small" type="submit">Save details</button></div>
         </form>
       </section>` : ''}
-      <section class="dash__section" aria-labelledby="h-members">
-        <h2 id="h-members">Members</h2>
+      <section class="dash__section" aria-labelledby="h-members${k}">
+        <h3 id="h-members${k}">Members</h3>
         <p class="meta">${r.seats_used} of ${r.seat_limit} seats used (members and pending invitations).${isOwner ? ' <a class="text-link" href="#/dashboard/plan">Change members</a>' : ''}</p>
         <div class="cmp-scroll"><table class="dash-table team-table">
           <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
@@ -462,21 +464,21 @@ export async function team(main) {
         <ul class="team-roles">${['owner', 'editor', 'viewer'].map((k) => `<li><strong>${ROLE_LABEL[k]}.</strong> ${esc(ROLE_HELP[k])}</li>`).join('')}</ul>
       </section>
       ${isOwner ? `
-      <section class="dash__section" aria-labelledby="h-invite">
-        <h2 id="h-invite">Invite someone</h2>
+      <section class="dash__section" aria-labelledby="h-invite${k}">
+        <h3 id="h-invite${k}">Invite someone</h3>
         ${free ? `<form class="form team-invite" novalidate>
-          <div class="field"><label for="ti-target">Pagewright username</label><input id="ti-target" name="target" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="31" placeholder="username" aria-describedby="ti-hint"><span class="hint" id="ti-hint">The username shown on their profile, with or without the @.</span></div>
-          <div class="field"><label for="ti-role">Role</label><select id="ti-role" name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select></div>
+          <div class="field"><label for="ti-target${k}">Pagewright username</label><input id="ti-target${k}" name="target" type="text" required autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="31" placeholder="username" aria-describedby="ti-hint${k}"><span class="hint" id="ti-hint${k}">The username shown on their profile, with or without the @.</span></div>
+          <div class="field"><label for="ti-role${k}">Role</label><select id="ti-role${k}" name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select></div>
           <p class="form-error" role="alert" hidden></p>
           <p class="form-ok" role="status" hidden></p>
           <div><button class="btn btn--primary btn--small" type="submit">Send invitation</button></div>
         </form>` : '<p class="meta">All seats are used. Remove someone or cancel an invitation to invite another person.</p>'}
-        ${invites.length ? `<h3 class="team-sub">Pending invitations</h3>
+        ${invites.length ? `<h4 class="team-sub">Pending invitations</h4>
         <ul class="team-invites">${invites.map((i) => `<li><span><strong>${esc(i.name)}</strong>${i.handle ? ` <span class="meta">@${esc(i.handle)}</span>` : ''}, ${esc((ROLE_LABEL[i.role] || i.role).toLowerCase())}, expires ${esc(formatDate(i.expires))}</span>
           <button class="btn btn--small" type="button" data-cancel-invite="${esc(i.id)}">Cancel</button></li>`).join('')}</ul>` : ''}
       </section>` : ''}` : ''}
-      <section class="dash__section" aria-labelledby="h-leave">
-        <h2 id="h-leave">${isOwner ? 'Dissolve the team' : 'Leave the team'}</h2>
+      <section class="dash__section" aria-labelledby="h-leave${k}">
+        <h3 id="h-leave${k}">${isOwner ? 'Dissolve the team' : 'Leave the team'}</h3>
         <p class="meta">${isOwner
           ? 'The books in the team become your personal books again. Members, invitations and the team page are removed.'
           : 'You lose access to the team books. Books you added stay with the team, under the owner.'}</p>
@@ -1039,7 +1041,7 @@ export async function sales(main) {
       ${sellable.length ? `<ul class="prices">${sellable.map((p) => `
         <li class="price-row" data-id="${esc(p.id)}">
           <div class="price-row__pub">${coverHtml(p)}<div><strong>${esc(p.title)}</strong>
-            <span class="meta">${p.pages || 0} pages${p.visibility !== 'public' ? `, ${esc(p.visibility)}: make it public to sell` : ''}</span>
+            <span class="meta">${p.pages || 0} ${p.pages === 1 ? 'page' : 'pages'}${p.visibility !== 'public' ? `, ${esc(p.visibility)}: make it public to sell` : ''}</span>
             <span class="meta">${p.price != null ? `For sale at ${esc(formatPrice(p.price, p.currency))}` : 'Free'}</span></div></div>
           <form class="price-row__form" data-price-form>
             <label><span>Price</span><input name="price" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
@@ -1050,7 +1052,7 @@ export async function sales(main) {
               ${p.price != null ? '<button class="btn btn--small" type="button" data-free>Make free</button>' : ''}
             </div>
           </form>
-        </li>`).join('')}</ul>` : '<p class="meta">Publish something first. Videos cannot be sold yet.</p>'}
+        </li>`).join('')}</ul>` : '<p class="meta">Publish something first. Videos cannot be sold.</p>'}
     </section>
     <section class="dash__section" aria-labelledby="h-sales"><h2 id="h-sales">Recent sales</h2>
       ${rows?.length ? `<div class="cmp-scroll"><table class="dash-table">

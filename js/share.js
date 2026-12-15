@@ -25,8 +25,10 @@ export function shareLinks(pub) {
   };
 }
 
-export function shareMarkup(pub, { headingTag = 'h2', withHeading = true } = {}) {
+export function shareMarkup(pub, { headingTag = 'h2', withHeading = true, page = null } = {}) {
   const { url, embed, social } = shareLinks(pub);
+  // In the reader: a link that opens the book at the page on screen.
+  const pageUrl = page > 1 ? `${siteBase()}#/read/${pub.id}/${page}` : '';
   const uid = `s-${pub.id}-${Math.random().toString(36).slice(2, 7)}`;
   return `
   <section class="share" aria-labelledby="${uid}-h">
@@ -38,6 +40,13 @@ export function shareMarkup(pub, { headingTag = 'h2', withHeading = true } = {})
         <button class="btn btn--small" type="button" data-copy="${uid}-link">${icon('link')}Copy</button>
       </div>
     </div>
+    ${pageUrl ? `<div class="field">
+      <label for="${uid}-page">Link to page ${page}</label>
+      <div class="share__row">
+        <input id="${uid}-page" type="text" readonly value="${esc(pageUrl)}">
+        <button class="btn btn--small" type="button" data-copy="${uid}-page">${icon('link')}Copy</button>
+      </div>
+    </div>` : ''}
     <div class="field">
       <label for="${uid}-embed">Embed code</label>
       <textarea id="${uid}-embed" readonly rows="3">${esc(embed)}</textarea>
@@ -101,7 +110,7 @@ export function bindShare(root) {
 }
 
 /** Opens a modal share dialog (used by the reader). Returns the dialog element. */
-export function openShareDialog(pub, container = document.body) {
+export function openShareDialog(pub, container = document.body, { page = null } = {}) {
   trackEvent('share-open', { book: pub.id });
   const dlg = document.createElement('dialog');
   dlg.className = 'sheet';
@@ -111,7 +120,7 @@ export function openShareDialog(pub, container = document.body) {
       <h2 id="share-dlg-title">Share this publication</h2>
       <button class="icon-btn" type="button" data-close aria-label="Close share panel">${icon('close')}</button>
     </div>
-    ${shareMarkup(pub, { withHeading: false })}`;
+    ${shareMarkup(pub, { withHeading: false, page })}`;
   container.append(dlg);
   bindShare(dlg);
   dlg.addEventListener('click', (e) => {

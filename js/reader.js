@@ -623,7 +623,15 @@ export class Reader {
       const i = Number(t.dataset.page);
       t.setAttribute('aria-current', String(i === a || i === b));
     });
-    if (!this.embed) history.replaceState(null, '', `#/read/${this.pub.id}/${Math.min(a + 1, this.n)}`);
+    if (!this.embed) {
+      const page = Math.min(a + 1, this.n);
+      history.replaceState(null, '', `#/read/${this.pub.id}/${page}`);
+      // Continue reading: the publication page offers to reopen at the last page read (this browser only).
+      try {
+        // Opening the book again at page 1 keeps the saved place; only a later page replaces it.
+        if (page > 1 && !back) localStorage.setItem(`pw:last:${this.pub.id}`, String(page));
+      } catch { /* storage blocked */ }
+    }
     if (this.mode === 'horizontal') this.pauseHiddenVideos(a, b);
     this.pins?.onPage();
     if (!back) this.reads?.seen(a + 1, b !== null ? b + 1 : null);
@@ -902,7 +910,7 @@ export class Reader {
         case 'close-panel': this.closePanels(); break;
         case 'pins': this.pins?.setVisible(!this.pins.visible); break;
         case 'pin-add': if (this.pins?.placing) this.pins.stopPlacing(); else this.pins?.startPlacing(); break;
-        case 'share': openShareDialog(this.pub, this.root); break;
+        case 'share': openShareDialog(this.pub, this.root, { page: Number(/^#\/read\/[\w-]+\/(\d+)/.exec(location.hash)?.[1]) || null }); break;
         case 'download': openDownloadDialog(this.pub, this.root, this.user); break;
         case 'fullscreen': this.toggleFullscreen(); break;
         case 'sound':

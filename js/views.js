@@ -95,6 +95,13 @@ function needsCloud(main, title) {
   </div>`;
 }
 
+/** The page this browser last read in a publication (saved by the reader), or 0. */
+const lastPage = (p) => {
+  let n = 0;
+  try { n = Number(localStorage.getItem(`pw:last:${p.id}`)) || 0; } catch { /* storage blocked */ }
+  return n > 1 && (!p.pages || n <= p.pages) ? n : 0;
+};
+
 const localNotice = () => (cloudMode ? '' : `<p class="mode-note">${icon('book')}<span><strong>Local-only mode.</strong> This site is not connected to a cloud backend, so publications are saved in this browser and links open them on this device only.</span></p>`);
 
 // ------------------------------------------------------------------ home
@@ -102,7 +109,7 @@ export async function home(main) {
   setTitle('');
   main.innerHTML = `
   <section class="hero" aria-labelledby="hero-title">
-    <img class="hero__img" src="images/hero-magazine-coffee.jpg" alt="An open magazine beside a cup of black coffee and white tulips on a pale table" fetchpriority="high">
+    <img class="hero__img" src="images/hero-magazine-coffee.jpg" alt="An open magazine beside a cup of black coffee and white tulips on a pale table" width="2200" height="1467" fetchpriority="high">
     <div class="hero__copy">
       <p class="kicker">PDFs, photos and video, set as flipbooks</p>
       <h1 class="hero__title" id="hero-title">Print that turns <em>its own</em> pages.</h1>
@@ -124,7 +131,7 @@ export async function home(main) {
   </section>
 
   <section class="section wrap how" aria-labelledby="how-title">
-    <img class="how__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" loading="lazy">
+    <img class="how__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" width="1400" height="2100" loading="lazy" decoding="async">
     <div>
       <p class="kicker">How it works</p>
       <h2 class="how__title" id="how-title">From files to page-turner.</h2>
@@ -148,7 +155,7 @@ export async function home(main) {
              <p>No account and no upload server. Publications you add are kept in this browser's storage until you delete them.</p>`}
         <a class="btn btn--primary" href="#/upload">Publish</a>
       </div>
-      <img src="images/open-book-chair.jpg" alt="A photo book lying open on an upholstered chair">
+      <img src="images/open-book-chair.jpg" alt="A photo book lying open on an upholstered chair" width="1400" height="2100" loading="lazy" decoding="async">
     </div>
   </section>`;
   const pubs = await getAllPubs();
@@ -217,7 +224,7 @@ let teamMembers = TEAM.included;
 const PENDING_PLAN = 'pw:plan';
 
 export async function pricing(main) {
-  setTitle('Pricing', 'Pagewright plans: Free, Starter at $9 and Pro at $20 a month. Publish flipbooks, share them, embed them and sell them.');
+  setTitle('Pricing', 'Pagewright plans: Free, Starter at $9, Pro at $20 and Team at $79 a month. Publish flipbooks, share them, embed them and sell them.');
   const user = cloudMode ? await getUser() : null;
   // Team by card needs the 0018 database update; without it the Team card says Contact us.
   const teamReady = cloudMode ? await cloud().then((c) => c.teamBillingReady()).catch(() => false) : false;
@@ -292,10 +299,11 @@ export async function pricing(main) {
     <section class="section compare" aria-labelledby="compare-title">
       <h2 class="compare__title" id="compare-title">Compare plans</h2>
       <p class="compare__lede" data-compare-note>${yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.'}</p>
+      <p class="compare__hint" aria-hidden="true">Scroll sideways to compare${icon('arrow-right')}</p>
       <div class="cmp-scroll" data-compare tabindex="0" role="region" aria-labelledby="compare-title">${compare()}</div>
     </section>
     <section class="section pricing-faq" aria-labelledby="faq-title">
-      <img class="pricing-faq__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" loading="lazy">
+      <img class="pricing-faq__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" width="1400" height="2100" loading="lazy" decoding="async">
       <div>
         <h2 class="pricing-faq__title" id="faq-title">Questions</h2>
         <dl class="faq">${PRICING_FAQ.map(([q, a]) => `<div><dt>${q}</dt><dd>${a}</dd></div>`).join('')}</dl>
@@ -847,7 +855,7 @@ export async function doc(main, id, paid = false) {
       <div class="doc__actions">
         ${locked ? `<button class="btn btn--primary" type="button" data-buy>Buy for ${esc(priceLabel)}</button>
         <a class="btn" href="#/read/${esc(p.id)}">${icon('book')}Read the first ${previewCount} pages</a>`
-        : `<a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>`}
+        : `<a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>${!isVideo && lastPage(p) ? `<a class="btn" href="#/read/${esc(p.id)}/${lastPage(p)}">Continue from page ${lastPage(p)}</a>` : ''}`}
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && canManage ? `<a class="btn" href="#/me"${p.teamId ? ` data-scope-to="team:${esc(p.teamId)}"` : ''}>Edit</a>` : ''}
         ${canManage && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
@@ -860,7 +868,7 @@ export async function doc(main, id, paid = false) {
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
         : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>'
-        : p.visibility === 'private' ? `<p class="doc__note">Private: ${p.teamId ? 'only the team can see this publication' : 'only you can see this publication'}. Change it in My publications.</p>`
+        : p.visibility === 'private' ? `<p class="doc__note">Private: ${p.teamId ? 'only the team can see this publication' : 'only you can see this publication'}. Change it in your Dashboard, under Publications.</p>`
         : p.visibility === 'unlisted' ? `<p class="doc__note">Unlisted: it is not on the shelf or ${isOwner ? 'your' : 'the publisher\'s'} profile, but anyone with the link can read it.</p>` : ''}
       ${canShare ? shareMarkup(p) : ''}
       ${p.credits?.length ? `<div class="doc__credits"><p class="footer-heading">Photography in this publication</p><ul>
@@ -1136,7 +1144,7 @@ const PW_RULES = [
   { id: 'symbol', label: 'A symbol, such as ! ? # or @', test: (p) => /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(p) },
 ];
 const PW_RULE_TEXT = 'Use at least 8 characters, with an uppercase letter, a lowercase letter, a number and a symbol.';
-const pwRulesMarkup = () => `<ul class="pw-rules" id="pw-rules">${PW_RULES.map((r) => `<li data-rule="${r.id}"><span class="pw-rules__label">${r.label}</span><span class="sr-only"> (not met)</span></li>`).join('')}</ul>`;
+const pwRulesMarkup = () => `<ul class="pw-rules" id="pw-rules">${PW_RULES.map((r) => `<li data-rule="${r.id}"><span class="pw-rules__label">${r.label}</span><span class="vh"> (not met)</span></li>`).join('')}</ul>`;
 const pwMeetsRules = (p) => PW_RULES.every((r) => r.test(p));
 /** Ticks each rule in the checklist as the person types. */
 function bindPwRules(input, list) {
@@ -1144,7 +1152,7 @@ function bindPwRules(input, list) {
     const li = list.querySelector(`[data-rule="${r.id}"]`);
     const ok = r.test(input.value);
     li.classList.toggle('is-met', ok);
-    li.querySelector('.sr-only').textContent = ok ? ' (met)' : ' (not met)';
+    li.querySelector('.vh').textContent = ok ? ' (met)' : ' (not met)';
   });
   input.addEventListener('input', update);
   update();
@@ -1171,7 +1179,7 @@ export async function signin(main, initialMode = 'signin') {
       <p class="kicker">Signed in</p>
       <h1>You are signed in.</h1>
       <p>As ${esc(user.email)}${user.profile ? `, publishing as ${esc(user.profile.display_name || user.profile.handle)}` : ''}.</p>
-      <div class="gate__actions"><a class="btn btn--primary" href="#/upload">Publish</a><a class="text-link" href="#/me">My publications</a></div>
+      <div class="gate__actions"><a class="btn btn--primary" href="#/upload">Publish</a><a class="text-link" href="#/me">Publications</a></div>
     </div>`;
     return null;
   }
@@ -1325,7 +1333,7 @@ export async function newPassword(main) {
 
 // ------------------------------------------------------------------ my publications
 export async function me(main) {
-  setTitle('My publications');
+  setTitle('Publications');
   const user = await requireUser(main, { title: 'Sign in to see your publications.', lede: 'Your publications, with edit and delete, are here once you sign in.', returnTo: '#/dashboard' });
   if (!user) return null;
   const host = dashShell(main, 'publications', user);
@@ -1572,7 +1580,7 @@ export async function settings(main) {
         <p class="kicker" id="plan-box-h">Your plan</p>
         <p class="plan-box__name"><span class="plan-badge plan-badge--${planOf({ profile: prof })}">${esc(planName({ profile: prof }))}</span></p>
         <p class="meta">${{
-          free: 'Publish and share as much as you like. Unlisted and private publications and statistics come with paid plans.',
+          free: 'Publish and share as much as you like, with a view count for each publication. Unlisted and private publications and reader statistics come with paid plans.',
           starter: `Unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
           pro: `Private and unlisted publications, full statistics, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
           team: 'Everything in Pro, with a shared library and roles for up to 25 members.',
