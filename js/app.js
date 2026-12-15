@@ -13,6 +13,8 @@ import { trackView } from './analytics.js';
 const main = document.getElementById('main');
 let cleanup = null;
 let lastRoute = null;
+let navSeq = 0;
+let renderedSeq = 0;
 
 const routes = [
   [/^#?\/?$/, () => views.home(main), ''],
@@ -57,9 +59,13 @@ async function router(force = false) {
   const route = hash.startsWith('#/') ? hash : '#/';
   if (route === lastRoute && !force) return;
   lastRoute = route;
+  const nav = ++navSeq;
 
-  if (typeof cleanup === 'function') cleanup();
+  const prev = cleanup;
   cleanup = null;
+  if (typeof prev === 'function') {
+    try { prev(); } catch (err) { console.error(err); } // one bad cleanup must not stop navigation
+  }
 
   let match = null;
   let entry = null;
@@ -79,9 +85,20 @@ async function router(force = false) {
   window.scrollTo(0, 0);
 
   try {
-    cleanup = entry ? await entry[1](match) : views.notFound(main);
+    const result = entry ? await entry[1](match) : views.notFound(main);
+    if (nav !== navSeq) {
+      // A newer navigation started while this view loaded: undo it. If the newer view already
+      // finished, this stale one may have drawn over it, so draw the current page again.
+      if (typeof result === 'function') { try { result(); } catch (err) { console.error(err); } }
+      if (renderedSeq === navSeq) router(true);
+      return;
+    }
+    cleanup = result;
+    renderedSeq = nav;
   } catch (err) {
     console.error(err);
+    if (nav !== navSeq) { if (renderedSeq === navSeq) router(true); return; }
+    renderedSeq = nav;
     main.innerHTML = '<p class="wrap notice">Something went wrong loading this page. Try reloading.</p>';
   }
   if (mode !== 'reader' && mode !== 'embed') main.focus({ preventScroll: true });
@@ -138,7 +155,12 @@ if (account) {
     }
     if (e.target.closest('[data-signout]')) {
       closeMenu();
-      await (await cloud()).signOut();
+      try {
+        await (await cloud()).signOut();
+      } catch (err) {
+        toast(err.message || 'Could not sign out. Try again.');
+        return;
+      }
       toast('Signed out');
       location.hash = '#/';
     }

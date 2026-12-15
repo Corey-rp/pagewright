@@ -1079,6 +1079,9 @@ export function myTeamRoles(force = false) {
     rolesData = Array.isArray(data) ? data : [];
     return rolesData;
   })();
+  // A rejected load must not stick: the next call tries again.
+  const loading = rolesCache;
+  loading.catch(() => { if (rolesCache === loading) rolesCache = null; });
   return rolesCache;
 }
 /** The caller's role in a team ('owner', 'editor', 'viewer') while the team is active, else ''. Needs myTeamRoles() to have run. */

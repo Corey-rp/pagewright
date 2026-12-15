@@ -302,6 +302,8 @@ export async function pricing(main) {
       </div>
     </section>
   </div>`;
+  // Listeners go on the view's own element: `main` outlives the page and would stack them.
+  const view = main.firstElementChild;
   $('[data-yearly]', main).addEventListener('change', (e) => {
     yearlyBilling = e.target.checked;
     $('[data-plans]', main).innerHTML = PLANS.map(plan).join('');
@@ -311,17 +313,21 @@ export async function pricing(main) {
   });
   // The members stepper on the Team card: the total follows the box and the monthly/yearly switch.
   const showTotal = () => { const t = $('[data-members-total]', main); if (t) t.innerHTML = teamTotalText(teamMembers, yearlyBilling); };
-  bindMembersSteppers(main, (n) => { teamMembers = n; showTotal(); });
+  bindMembersSteppers(view, (n) => { teamMembers = n; showTotal(); });
+  let checkoutOpening = false;
   const buy = async (plan, interval, btn, members = null) => {
+    if (checkoutOpening) return; // one checkout at a time, even if the yearly toggle redraws the buttons
+    checkoutOpening = true;
     if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Opening checkout...'; }
     try {
       await (await cloud()).startPlanCheckout(plan, interval, members);
     } catch (err) {
       toast(err.message || 'Could not open checkout.');
       if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; }
+      checkoutOpening = false;
     }
   };
-  main.addEventListener('click', (e) => {
+  view.addEventListener('click', (e) => {
     if (e.target.closest('.plan--free .btn')) trackEvent('pricing-cta', { plan: 'free', signedIn: !!user });
     if (e.target.closest('.plan--team .btn')) trackEvent('pricing-cta', { plan: 'team', signedIn: !!user });
     const btn = e.target.closest('[data-buy]');
@@ -644,11 +650,12 @@ export async function upload(main) {
   $('#pubto', main)?.addEventListener('change', (e) => {
     $('[data-vis]', main).innerHTML = visibilityField('public', e.target.value ? { profile: { plan: 'team' } } : user);
   });
-  main.addEventListener('pages-change', (e) => {
+  const onPagesChange = (e) => {
     const pages = e.detail;
     kindBox.hidden = !(pages.length === 1 && pages[0].type === 'video');
     showError('');
-  });
+  };
+  main.addEventListener('pages-change', onPagesChange);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -719,7 +726,7 @@ export async function upload(main) {
     }
   });
 
-  return () => ed.destroy();
+  return () => { main.removeEventListener('pages-change', onPagesChange); ed.destroy(); };
 }
 
 // ------------------------------------------------------------------ edit pages (owner, after publishing)
@@ -819,6 +826,8 @@ export async function doc(main, id, paid = false) {
   const forSale = p.price != null && !isOwner;
   const locked = forSale && !p.purchased;
   const priceLabel = p.price != null ? formatPrice(p.price, p.currency) : '';
+  // The same cap the server applies: at least one page stays behind the paywall.
+  const previewCount = Math.max(0, Math.min(p.previewPages ?? 3, (p.pages || (p.previewPages ?? 3) + 1) - 1));
   main.innerHTML = `
   <article class="wrap doc">
     <div class="doc__cover"><a href="#/read/${esc(p.id)}" aria-label="${isVideo ? 'Watch' : 'Read'} ${esc(p.title)}">${coverHtml(p, { eager: true })}</a></div>
@@ -837,12 +846,12 @@ export async function doc(main, id, paid = false) {
       ${p.description ? `<p class="doc__desc">${esc(p.description)}</p>` : ''}
       <div class="doc__actions">
         ${locked ? `<button class="btn btn--primary" type="button" data-buy>Buy for ${esc(priceLabel)}</button>
-        <a class="btn" href="#/read/${esc(p.id)}">${icon('book')}Read the first ${Math.min(p.previewPages, p.pages || p.previewPages)} pages</a>`
+        <a class="btn" href="#/read/${esc(p.id)}">${icon('book')}Read the first ${previewCount} pages</a>`
         : `<a class="btn btn--primary" href="#/read/${esc(p.id)}">${icon('book')}${isVideo ? 'Watch' : 'Read'}</a>`}
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && canManage ? `<a class="btn" href="#/me"${p.teamId ? ` data-scope-to="team:${esc(p.teamId)}"` : ''}>Edit</a>` : ''}
         ${canManage && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
-        ${canManage && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
+        ${isOwner && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
         ${mayDelete ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
@@ -859,7 +868,8 @@ export async function doc(main, id, paid = false) {
     </div>
   </article>
   ${p.source === 'cloud' && p.status !== 'draft' ? '<section class="wrap comments" data-comments aria-labelledby="comments-h"></section>' : ''}`;
-  bindShare(main);
+  const shareEl = $('.share', main);
+  if (shareEl) bindShare(shareEl);
   const commentsSlot = $('[data-comments]', main);
   if (commentsSlot) mountComments(commentsSlot, p, user, canManage);
   // Editing a team book opens the team library, not the personal one.
@@ -875,21 +885,6 @@ export async function doc(main, id, paid = false) {
   }
   $('[data-download]', main)?.addEventListener('click', () => openDownloadDialog(p, document.body, user));
   $('[data-buy]', main)?.addEventListener('click', (e) => buyPublication(p, e.currentTarget));
-  // Back from Stripe: the webhook records the purchase within a few seconds.
-  if (paid && locked) {
-    const note = $('[data-paying]', main);
-    if (note) note.hidden = false;
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      if (!main.isConnected) return;
-      if (await cloud().then((c) => c.hasPurchased(p.id)).catch(() => false)) {
-        toast('Thank you! Your copy is unlocked.');
-        location.replace(`#/doc/${p.id}`);
-        return;
-      }
-    }
-    if (note) note.textContent = 'Payment received. Your copy is taking longer than usual to unlock: reload this page in a minute.';
-  }
   $('[data-delete]', main)?.addEventListener('click', async (e) => {
     const where = p.source === 'local' ? 'from this browser' : 'for everyone';
     if (!window.confirm(`Delete "${p.title}" ${where}? This cannot be undone.`)) return;
@@ -903,6 +898,24 @@ export async function doc(main, id, paid = false) {
       toast(`Could not delete: ${err.message}`);
     }
   });
+  // Back from Stripe: the webhook records the purchase within a few seconds.
+  if (paid && locked) {
+    const note = $('[data-paying]', main);
+    if (note) note.hidden = false;
+    const here = location.hash;
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      // Stop when the reader has moved on to another page.
+      if (location.hash !== here || !note?.isConnected) return;
+      if (await cloud().then((c) => c.hasPurchased(p.id)).catch(() => false)) {
+        if (location.hash !== here) return;
+        toast('Thank you! Your copy is unlocked.');
+        location.replace(`#/doc/${p.id}`);
+        return;
+      }
+    }
+    if (note) note.textContent = 'Payment received. Your copy is taking longer than usual to unlock: reload this page in a minute.';
+  }
 }
 
 // ------------------------------------------------------------------ comments
@@ -1643,7 +1656,12 @@ export async function settings(main) {
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   });
   $('[data-signout]', main).addEventListener('click', async () => {
-    await c.signOut();
+    try {
+      await c.signOut();
+    } catch (err) {
+      toast(err.message || 'Could not sign out. Try again.');
+      return;
+    }
     toast('Signed out');
     location.hash = '#/';
   });
