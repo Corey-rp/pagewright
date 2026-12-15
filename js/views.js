@@ -1114,12 +1114,36 @@ function bindUsernameCheck(input, out, { mine: mineOpt = '', onChange } = {}) {
 // ------------------------------------------------------------------ sign in
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Same rules as Supabase Auth's "lowercase, uppercase letters, digits and symbols" setting (symbols are its exact set).
+const PW_RULES = [
+  { id: 'len', label: 'At least 8 characters', test: (p) => p.length >= 8 },
+  { id: 'upper', label: 'An uppercase letter', test: (p) => /[A-Z]/.test(p) },
+  { id: 'lower', label: 'A lowercase letter', test: (p) => /[a-z]/.test(p) },
+  { id: 'digit', label: 'A number', test: (p) => /[0-9]/.test(p) },
+  { id: 'symbol', label: 'A symbol, such as ! ? # or @', test: (p) => /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(p) },
+];
+const PW_RULE_TEXT = 'Use at least 8 characters, with an uppercase letter, a lowercase letter, a number and a symbol.';
+const pwRulesMarkup = () => `<ul class="pw-rules" id="pw-rules">${PW_RULES.map((r) => `<li data-rule="${r.id}"><span class="pw-rules__label">${r.label}</span><span class="sr-only"> (not met)</span></li>`).join('')}</ul>`;
+const pwMeetsRules = (p) => PW_RULES.every((r) => r.test(p));
+/** Ticks each rule in the checklist as the person types. */
+function bindPwRules(input, list) {
+  const update = () => PW_RULES.forEach((r) => {
+    const li = list.querySelector(`[data-rule="${r.id}"]`);
+    const ok = r.test(input.value);
+    li.classList.toggle('is-met', ok);
+    li.querySelector('.sr-only').textContent = ok ? ' (met)' : ' (not met)';
+  });
+  input.addEventListener('input', update);
+  update();
+}
+
 function authMessage(ex) {
   const m = ex?.message || '';
   if (/invalid login credentials/i.test(m)) return 'That email and password do not match. Check them, or reset your password.';
   if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent when you created the account.';
   if (/already registered|already exists/i.test(m)) return 'An account with this email already exists. Sign in instead.';
-  if (/rate|too many|seconds/i.test(m)) return 'Too many attempts or emails in a short time. Wait a minute and try again.';
+  if (/rate limit|too many|seconds/i.test(m)) return 'Too many attempts or emails in a short time. Wait a minute and try again.';
+  if (/password/i.test(m) && /(contain|each)/i.test(m)) return PW_RULE_TEXT;
   if (/password/i.test(m) && /(short|least|weak|characters)/i.test(m)) return m;
   return m ? `Something went wrong. ${m}` : 'Something went wrong. Try again.';
 }
@@ -1142,7 +1166,7 @@ export async function signin(main, initialMode = 'signin') {
   let mode = initialMode; // 'signin' | 'signup' | 'reset' | 'link'
   const copy = {
     signin: { kicker: 'Sign in', h: 'Welcome back.', p: 'Sign in with your email and password.', btn: 'Sign in' },
-    signup: { kicker: 'Create account', h: 'Start publishing.', p: 'Create an account with your email and a password of at least 8 characters.', btn: 'Create account' },
+    signup: { kicker: 'Create account', h: 'Start publishing.', p: 'Create an account with your email and a password.', btn: 'Create account' },
     reset: { kicker: 'Reset password', h: 'Forgot your password?', p: 'We will email you a link to set a new one. Open it in this browser.', btn: 'Email me a reset link' },
     link: { kicker: 'Email link', h: 'Sign in without a password.', p: 'We will email you a sign-in link. Open it in this browser on this device.', btn: 'Email me a link' },
   };
@@ -1161,7 +1185,7 @@ export async function signin(main, initialMode = 'signin') {
           <input id="username" name="username" type="text" maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" required aria-describedby="username-hint username-status">
           <span class="hint" id="username-hint">3 to 30 lowercase letters, numbers or underscores. This is your public profile link.</span>
           <span class="username-status" id="username-status" aria-live="polite"></span></div>` : ''}
-        ${needsPw ? `<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required></div>` : ''}
+        ${needsPw ? `<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required${mode === 'signup' ? ' aria-describedby="pw-rules"' : ''}>${mode === 'signup' ? pwRulesMarkup() : ''}</div>` : ''}
         <p class="form-error" role="alert" hidden></p>
         <div><button class="btn btn--primary" type="submit">${c.btn}</button></div>
       </form>
@@ -1182,6 +1206,7 @@ export async function signin(main, initialMode = 'signin') {
     const err = $('.form-error', main);
     const fail = (msg, field = '#email') => { err.textContent = msg; err.hidden = false; $(field, main)?.focus(); };
     const uCheck = mode === 'signup' ? bindUsernameCheck($('#username', main), $('#username-status', main)) : null;
+    if (mode === 'signup') bindPwRules($('#password', main), $('#pw-rules', main));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
@@ -1195,7 +1220,8 @@ export async function signin(main, initialMode = 'signin') {
         const st = await uCheck.ready();
         if (st === 'taken') return fail('That username is taken. Try another one.', '#username');
       }
-      if (needsPw && password.length < (mode === 'signup' ? 8 : 1)) return fail(mode === 'signup' ? 'Use at least 8 characters for your password.' : 'Enter your password.', '#password');
+      if (mode === 'signin' && !password) return fail('Enter your password.', '#password');
+      if (mode === 'signup' && !pwMeetsRules(password)) return fail(PW_RULE_TEXT, '#password');
       const btn = $('button[type=submit]', form);
       btn.disabled = true; err.hidden = true;
       try {
@@ -1256,19 +1282,20 @@ export async function newPassword(main) {
   <div class="wrap gate">
     <p class="kicker">Reset password</p>
     <h1>Choose a new password.</h1>
-    <p>For ${esc(user.email)}. Use at least 8 characters.</p>
+    <p>For ${esc(user.email)}.</p>
     <form class="form gate__form" novalidate>
-      <div class="field"><label for="password">New password</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+      <div class="field"><label for="password">New password</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required aria-describedby="pw-rules">${pwRulesMarkup()}</div>
       <p class="form-error" role="alert" hidden></p>
       <div><button class="btn btn--primary" type="submit">Save password</button></div>
     </form>
   </div>`;
   const form = $('form', main);
   const err = $('.form-error', main);
+  bindPwRules($('#password', main), $('#pw-rules', main));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const password = String(new FormData(form).get('password') || '');
-    if (password.length < 8) { err.textContent = 'Use at least 8 characters.'; err.hidden = false; return; }
+    if (!pwMeetsRules(password)) { err.textContent = PW_RULE_TEXT; err.hidden = false; $('#password', main).focus(); return; }
     const btn = $('button[type=submit]', form);
     btn.disabled = true; err.hidden = true;
     try {

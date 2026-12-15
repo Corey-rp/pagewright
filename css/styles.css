@@ -224,6 +224,12 @@ body.is-reader, body.is-embed { overflow: hidden; height: 100vh; height: 100dvh;
 }
 .field textarea { min-height: 110px; resize: vertical; }
 .field .hint { font-size: .8rem; color: var(--muted); }
+.pw-rules { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 2px; font-size: .8rem; color: var(--muted); }
+.pw-rules li { display: flex; align-items: center; gap: 8px; }
+.pw-rules li::before { content: ""; flex: none; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; box-sizing: border-box; }
+.pw-rules li.is-met { color: var(--ink); }
+.pw-rules li.is-met::before { width: 10px; height: 6px; border: 0; border-left: 2px solid var(--ink); border-bottom: 2px solid var(--ink); border-radius: 0; transform: translateY(-2px) rotate(-45deg); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 fieldset.field { border: 0; padding: 0; margin: 0; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--rule); cursor: pointer; }
