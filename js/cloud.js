@@ -31,6 +31,10 @@ export function init() {
       db: { schema: SUPABASE_SCHEMA },
       auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
+    // Listen for a reset link now: Supabase signals it while it starts up, before getSession() returns.
+    client.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setTimeout(() => { location.hash = '#/signin/new-password'; }, 0);
+    });
     const { data } = await client.auth.getSession();
     session = data.session;
     // Remove ?code=... (PKCE) or an auth error from the address bar, keeping the hash route.
@@ -43,7 +47,6 @@ export function init() {
     }
     if (session) await loadProfile();
     client.auth.onAuthStateChange((event, s) => {
-      if (event === 'PASSWORD_RECOVERY') setTimeout(() => { location.hash = '#/signin/new-password'; }, 0);
       const changed = (s?.user?.id || null) !== (session?.user?.id || null);
       session = s;
       if (!changed) return;

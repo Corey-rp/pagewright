@@ -14,10 +14,9 @@ let cloudMod = null;
 /** Loads cloud.js (and supabase-js) on demand. Resolves to the module, or null in local mode. */
 export async function cloud() {
   if (!cloudMode) return null;
-  if (!cloudMod) {
-    cloudMod = await import('./cloud.js');
-    await cloudMod.init();
-  }
+  cloudMod ??= await import('./cloud.js');
+  // init() runs once; awaiting it every time means a caller that arrives mid-start never sees a half-loaded session.
+  await cloudMod.init();
   return cloudMod;
 }
 
