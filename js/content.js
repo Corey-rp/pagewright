@@ -329,7 +329,7 @@ const HELP = [
     ['sell', 'Selling a publication', 'Open Dashboard, Sales and connect a Stripe account. Then set a price and how many pages are free to preview, and Save. Readers pay once by card and can read the whole publication on any device. The publication must be public to sell it.'],
     ['payouts', 'Getting paid', 'Payments go to your own Stripe account, which pays out to your bank on Stripe\'s schedule. Pagewright keeps 5% of each sale plus the card processing fee (about 2.9% + 30c), so the rest is yours. Open your Stripe dashboard from Dashboard, Sales.'],
     ['buy', 'Buying a publication', 'Open a publication with a price, read the free pages, then choose Buy. You need a free account so the publication stays yours. After paying you come back to the publication, unlocked. Find everything you bought under Purchases in your account menu.'],
-    ['refunds', 'Refunds', 'Ask Pagewright for a refund. A full refund, or a card dispute, takes the reader\'s access back. Publications that people have bought cannot be deleted, made private or turned back into drafts, so buyers keep what they paid for.'],
+    ['refunds', 'Refunds', 'Email reupd.business@gmail.com to ask for a refund. A full refund, or a card dispute, takes the reader\'s access back. Publications that people have bought cannot be deleted, made private or turned back into drafts, so buyers keep what they paid for.'],
   ]],
   ['works', 'Works with', [
     ['embed-wordpress', 'Embedding on WordPress', 'Copy the embed code from the Share section of your publication. In the WordPress editor, add a Custom HTML block where you want the book, paste the code and update the page. On WordPress.com, Custom HTML needs a plan that allows it; on your own WordPress site it always works.'],
@@ -360,6 +360,58 @@ const TOPICS = {
 };
 const POPULAR = ['visibility', 'embed', 'file-size', 'links'];
 
+// Where each answer tells you to go, so the next step is one click away.
+const GO = {
+  'create-account': ['Sign in or create an account', '#/signin'],
+  'first-publication': ['Start publishing', '#/upload'],
+  'file-types': ['Start publishing', '#/upload'],
+  username: ['Open Profile settings', '#/settings'],
+  'edit-details': ['Open your Dashboard', '#/dashboard'],
+  'edit-pages': ['Open your Dashboard', '#/dashboard'],
+  delete: ['Open your Dashboard', '#/dashboard'],
+  gif: ['Open your Dashboard', '#/dashboard'],
+  'promo-kit': ['Open your Dashboard', '#/dashboard'],
+  branding: ['Open Branding', '#/dashboard/branding'],
+  'change-visibility': ['Open your Dashboard', '#/dashboard'],
+  'what-counts': ['Open Statistics', '#/dashboard/stats'],
+  'plans-stats': ['Open Statistics', '#/dashboard/stats'],
+  collections: ['Open Collections', '#/dashboard/collections'],
+  links: ['Open your Dashboard', '#/dashboard'],
+  plan: ['See your plan', '#/dashboard/plan'],
+  upgrade: ['Compare plans', '#/pricing'],
+  'team-members': ['Open Plan', '#/dashboard/plan'],
+  billing: ['Open Plan', '#/dashboard/plan'],
+  'export-data': ['Open Profile settings', '#/settings'],
+  'delete-account': ['Open Profile settings', '#/settings'],
+  password: ['Go to sign in', '#/signin'],
+  'team-create': ['Open Team', '#/dashboard/team'],
+  'team-roles': ['Open Team', '#/dashboard/team'],
+  'team-invite': ['Open Team', '#/dashboard/team'],
+  'team-leave': ['Open Team', '#/dashboard/team'],
+  'team-stats': ['Open Statistics', '#/dashboard/stats'],
+  sell: ['Open Sales', '#/dashboard/sales'],
+  payouts: ['Open Sales', '#/dashboard/sales'],
+  refunds: ['Read the refund policy', '#/refunds'],
+  'upload-failed': ['Publish again', '#/upload'],
+};
+// Long answers read better as one opening line and short points than as one block of text.
+const answerHtml = (x) => {
+  const parts = x.a.split(/(?<=[.!])\s+(?=[A-Z"(])/);
+  if (parts.length < 3) return `<p class="help-lead">${x.a}</p>`;
+  return `<p class="help-lead">${parts[0]}</p><ul class="help-points">${parts.slice(1).map((p) => `<li>${p}</li>`).join('')}</ul>`;
+};
+const goLink = (x) => (GO[x.id] ? `<a class="help-go" href="${GO[x.id][1]}">${GO[x.id][0]}${icon('arrow-right')}</a>` : '');
+
+// Previous and next topic, so a reader can keep going without the sidebar.
+const pager = (topics, cat) => {
+  const i = topics.findIndex((t) => t.cat === cat);
+  const prev = topics[i - 1];
+  const next = topics[i + 1];
+  const card = (t, dir) => `<a class="help-pager__${dir}" href="#/help/topic/${t.cat}" rel="${dir}">
+      <small>${dir === 'prev' ? `${icon('arrow-left')}Previous topic` : `Next topic${icon('arrow-right')}`}</small><span>${t.name}</span></a>`;
+  return `<nav class="help-pager" aria-label="Other help topics">${prev ? card(prev, 'prev') : '<span></span>'}${next ? card(next, 'next') : `<a class="help-pager__next" href="#/help"><small>All done${icon('arrow-right')}</small><span>Back to the Help center</span></a>`}</nav>`;
+};
+
 function helpData() {
   const all = HELP.flatMap(([cat, name, items]) => items.map(([id, q, a]) => ({ cat, catName: name, id, q, a })));
   const topics = HELP.map(([cat, name, items]) => ({ cat, name, icon: TOPICS[cat][0], blurb: TOPICS[cat][1], count: items.length }));
@@ -372,10 +424,17 @@ const topicNav = (topics, current) => `
     <ul>${topics.map((t) => `<li><a href="#/help/topic/${t.cat}"${t.cat === current ? ' aria-current="true"' : ''}>${icon(t.icon)}<span>${t.name}</span></a></li>`).join('')}</ul>
   </nav>`;
 
-const stuck = `<aside class="help-stuck">
-    <div><h2>Still stuck?</h2><p>The guides walk through whole tasks, step by step.</p></div>
+const stuck = () => `<aside class="help-stuck">
+    <div><h2>Still stuck?</h2><p>Email <a href="mailto:${LEGAL.email}">${LEGAL.email}</a> with what you tried, or follow a guide that walks through the whole task.</p></div>
     <a class="btn" href="#/resources">Read the guides</a>
   </aside>`;
+
+// On phones the topics are a sideways row: bring the current one into view.
+const showCurrent = (main) => {
+  const cur = $('.help-side a[aria-current]', main);
+  const row = cur?.closest('ul');
+  if (row && row.scrollWidth > row.clientWidth) row.scrollLeft += cur.getBoundingClientRect().left - row.getBoundingClientRect().left - 16;
+};
 
 export function help(main, slug = null) {
   const { all, topics } = helpData();
@@ -399,11 +458,13 @@ export function help(main, slug = null) {
         <div class="help-qs">${items.map((x, i) => `
           <details class="help-q"${i === 0 ? ' open' : ''}>
             <summary><span>${x.q}</span>${icon('chevron-down')}</summary>
-            <div class="help-q__body"><p>${x.a}</p><a class="help-q__link" href="#/help/${x.id}">Link to this answer</a></div>
+            <div class="help-q__body">${answerHtml(x)}<p class="help-q__links">${goLink(x)}<a class="help-q__link" href="#/help/${x.id}">Link to this answer</a></p></div>
           </details>`).join('')}</div>
-        ${stuck}
+        ${pager(topics, t.cat)}
+        ${stuck()}
       </div>
     </div>`;
+    showCurrent(main);
     return null;
   }
 
@@ -420,12 +481,14 @@ export function help(main, slug = null) {
       <article class="help-main help-article">
         <p class="help-crumb"><a href="#/help">Help center</a>${icon('chevron-right')}<a href="#/help/topic/${art.cat}">${art.catName}</a></p>
         <h1>${art.q}</h1>
-        <div class="help-answer"><span class="help-icon">${icon(t.icon)}</span><p>${art.a}</p></div>
+        <div class="help-answer"><span class="help-icon">${icon(t.icon)}</span><div>${answerHtml(art)}${goLink(art)}</div></div>
         ${sib.length ? `<section class="help-next" aria-labelledby="hn-title"><h2 id="hn-title">More in ${art.catName}</h2>
           <ul>${sib.map((x) => `<li><a href="#/help/${x.id}"><span>${x.q}</span>${icon('arrow-right')}</a></li>`).join('')}</ul></section>` : ''}
-        ${stuck}
+        ${pager(topics, art.cat)}
+        ${stuck()}
       </article>
     </div>`;
+    showCurrent(main);
     return null;
   }
 
@@ -435,6 +498,7 @@ export function help(main, slug = null) {
   main.innerHTML = `
   <div class="help-hero">
     <div class="wrap help-hero__inner">
+      <div class="help-hero__text">
       <p class="kicker">Help center</p>
       <h1>How can we help?</h1>
       <div class="help-search">
@@ -443,6 +507,8 @@ export function help(main, slug = null) {
         <input id="help-q" name="help-q" type="search" placeholder="Search, for example: embed, private, file size" autocomplete="off">
       </div>
       <p class="help-popular"><span>Popular:</span>${pop.map((x) => `<a href="#/help/${x.id}">${x.q}</a>`).join('')}</p>
+      </div>
+      <div class="help-hero__books" aria-hidden="true">${['press', 'night-garden', 'kiln-clay'].map((b) => `<img src="images/books/${b}-1.webp" alt="" width="900" height="1200" decoding="async">`).join('')}</div>
     </div>
   </div>
   <div class="wrap content help-home">
@@ -453,14 +519,14 @@ export function help(main, slug = null) {
     </section>
     <section class="help-topics" aria-labelledby="ht-title">
       <h2 id="ht-title" class="help-section-title">Browse by topic</h2>
-      <ul class="help-cards">${topics.map((t) => `<li><a class="help-card" href="#/help/topic/${t.cat}">
+      <ul class="help-cards">${topics.map((t, i) => `<li${i === 0 ? ' class="help-cards__lead"' : ''}><a class="help-card${i === 0 ? ' help-card--lead' : ''}" href="#/help/topic/${t.cat}">
         <span class="help-icon">${icon(t.icon)}</span>
-        <span class="help-card__name">${t.name}</span>
-        <span class="help-card__blurb">${t.blurb}</span>
+        <span class="help-card__name">${i === 0 ? `New here? ${t.name}` : t.name}</span>
+        <span class="help-card__blurb">${t.blurb}</span>${i === 0 ? `<span class="help-card__list">${all.filter((x) => x.cat === t.cat).map((x, n) => `<span><b>${n + 1}</b>${x.q}</span>`).join('')}</span>` : ''}
         <span class="help-card__count">${t.count} answers ${icon('arrow-right')}</span>
       </a></li>`).join('')}</ul>
     </section>
-    ${stuck}
+    ${stuck()}
   </div>`;
   const input = $('#help-q', main);
   const results = $('.help-results', main);
@@ -477,6 +543,11 @@ export function help(main, slug = null) {
       <span class="help-result__q">${x.q}</span>
       <span class="help-result__a">${x.a.length > 150 ? `${x.a.slice(0, 150).replace(/\s+\S*$/, '')}…` : x.a}</span></a></li>`).join('');
     $('.help-none', results).hidden = hits.length > 0;
+  });
+  // Enter opens the best match; Escape clears the search and brings the topics back.
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const first = $('.help-result', results); if (first && !results.hidden) { e.preventDefault(); location.hash = first.getAttribute('href'); } }
+    if (e.key === 'Escape' && input.value) { input.value = ''; input.dispatchEvent(new Event('input')); }
   });
   return null;
 }
