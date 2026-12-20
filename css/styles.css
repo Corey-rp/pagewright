@@ -102,7 +102,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .wordmark { font: 600 1.5rem/1 var(--serif); letter-spacing: -0.02em; text-decoration: none; font-variation-settings: "opsz" 72; }
 .wordmark:hover { color: var(--ink); }
 .site-nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 28px); }
-.site-nav a:not(.btn), .nav-drop__btn { white-space: nowrap; }
+.site-nav > a:not(.btn), .nav-drop__btn { white-space: nowrap; }
 .site-nav a:not(.btn) { text-decoration: none; font-weight: 500; font-size: .95rem; padding: 6px 0; border-bottom: 2px solid transparent; }
 .site-nav a[aria-current="page"]:not(.btn) { border-bottom-color: var(--red); }
 
@@ -1309,32 +1309,32 @@ fieldset.kind-choice legend { margin-bottom: 4px; }
 }
 
 /* Header menus with icons */
-.nav-drop__panel { width: auto; }
-.nav-menu { display: flex; gap: 8px; padding: 18px 18px 8px; }
+.nav-drop__panel { width: max-content; }
+/* Short windows: the list scrolls inside the panel, so the last links stay reachable. */
+.nav-menu { display: flex; gap: 8px; padding: 18px 18px 8px; max-height: calc(100vh - 130px); overflow-y: auto; overscroll-behavior: contain; }
 .nav-menu__col { min-width: 240px; }
 .nav-menu__col--wide { min-width: 0; }
 .nav-menu__col + .nav-menu__col { border-left: 1px solid var(--rule); padding-left: 12px; }
 .nav-menu__title { margin: 0 0 6px 10px; font: 600 .7rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .nav-menu__items { display: grid; gap: 2px; }
-.nav-menu__col--wide .nav-menu__items { grid-template-columns: repeat(2, 250px); }
+.nav-menu__col--wide .nav-menu__items { grid-template-columns: repeat(2, 318px); }
+.nav-menu--cases .nav-menu__col--wide .nav-menu__items { grid-template-columns: repeat(2, 284px); }
 .nav-menu--help .nav-menu__col { min-width: 270px; }
 .site-header .nav-drop__panel .nav-menu a { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 10px; }
 .site-header .nav-drop__panel .nav-menu a:first-child, .site-header .nav-drop__panel .nav-menu a:last-child { margin: 0; }
 .nav-menu a > .icon { width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--ink); }
 .nav-menu a:hover > .icon, .nav-menu a:focus-visible > .icon { color: var(--red); }
-.nav-menu a > span { display: grid; gap: 2px; }
+.nav-menu a > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .site-header .nav-drop__panel a.nav-menu__more { display: flex; align-items: center; justify-content: space-between; margin: 4px 1.5px 1.5px; padding: 12px 26px; border-top: 1px solid var(--rule); border-radius: 0 0 var(--radius) var(--radius); font-size: .88rem; font-weight: 600; color: var(--ink); background: var(--paper-2); }
 .nav-menu__more .icon { width: 16px; height: 16px; color: var(--red); }
-.nav-menu--product { left: auto; right: -260px; transform: translateY(-4px); }
+.nav-menu--product { left: auto; right: -340px; transform: translateY(-4px); }
 .nav-drop.is-open .nav-menu--product { transform: translateY(0); }
-@media (max-width: 1200px) {
-  .nav-menu--product { position: fixed; max-width: 900px; margin-inline: auto; top: 52px; left: var(--gutter); right: var(--gutter); }
+@media (max-width: 1320px) {
+  .nav-menu--product { position: fixed; width: auto; max-width: 940px; margin-inline: auto; top: 52px; left: var(--gutter); right: var(--gutter); }
   .nav-menu--product .nav-menu__col { min-width: 0; }
   .nav-menu--product .nav-menu__col--wide { flex: 1 1 auto; }
   .nav-menu--product .nav-menu__col--wide .nav-menu__items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .nav-menu--product .nav-menu__col:not(.nav-menu__col--wide) { flex: 0 0 200px; }
-  /* Let long descriptions wrap inside their column instead of running past the panel. */
-  .site-header .nav-drop__panel .nav-menu--product a, .nav-menu--product a > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .nav-menu--product .nav-menu__col:not(.nav-menu__col--wide) { flex: 0 0 230px; }
 }
 .nav-menu--cases, .nav-menu--help { left: auto; right: -140px; transform: translateY(-4px); }
 .nav-drop.is-open .nav-menu--cases, .nav-drop.is-open .nav-menu--help { transform: translateY(0); }
