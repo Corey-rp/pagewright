@@ -12,7 +12,7 @@
 // or the page rendered from the source PDF) and release them when zooming out or moving away.
 import { PageFlip } from '../vendor/page-flip/page-flip.module.js';
 import { openPdf, renderPage, getOutline, canvasToBlob } from './pdf.js';
-import { icon, esc, siteBase, prefersReducedMotion, $, $$ } from './ui.js';
+import { icon, esc, siteBase, prefersReducedMotion, a11yOpener, $, $$ } from './ui.js';
 import { isSoundOn, setSound, whoosh } from './sound.js';
 import { openShareDialog } from './share.js';
 import { addView, getThumbs, getPdfSource, getPages, canDownload, getUser } from './data.js';
@@ -197,6 +197,7 @@ export class Reader {
           ${btn('toc', 'Table of contents', 'list', 'hidden aria-expanded="false"')}
           ${btn('thumbs', 'Page overview', 'grid', 'aria-expanded="false"')}
           ${p.source === 'cloud' && !this.embed ? `${btn('pins', 'Show pinned comments', 'chat', 'hidden aria-pressed="true"', 'pin-toggle')}${btn('pin-add', 'Pin a comment to a page', 'pin', 'hidden aria-pressed="false"')}` : ''}
+          ${this.embed ? '' : a11yOpener()}
           ${btn('more', 'More options', 'more', 'aria-expanded="false" aria-haspopup="true"', 'reader-more__btn')}
           <div class="reader-more">
             ${canShare ? btn('share', 'Share', 'share') : ''}

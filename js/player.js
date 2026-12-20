@@ -1,6 +1,6 @@
 // Standalone video publications (kind 'video'): a clean player in the reader's chrome.
 // Used for #/read/:id and #/embed/:id.
-import { icon, esc, siteBase, $ } from './ui.js';
+import { icon, esc, siteBase, a11yOpener, $ } from './ui.js';
 import { openShareDialog } from './share.js';
 import { addView, getPages, canDownload, getUser } from './data.js';
 import { openDownloadDialog } from './download.js';
@@ -38,6 +38,7 @@ export class VideoPlayer {
           ? `<a class="reader-title" href="${esc(docUrl)}" target="_blank" rel="noopener" title="${b?.hideMark ? 'Open video' : 'Open on Pagewright'}">${esc(p.title)}</a>`
           : `<h1 class="reader-title">${esc(p.title)}</h1>`}
         <div class="reader-tools">
+          ${this.embed ? '' : a11yOpener()}
           ${p.allowShare !== false && p.visibility !== 'private' ? btn('share', 'Share', 'share') : ''}
           ${canDownload(p, this.user) ? btn('download', 'Download video', 'download') : ''}
         </div>

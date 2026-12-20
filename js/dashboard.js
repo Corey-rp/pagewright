@@ -4,6 +4,7 @@ import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
 import { cloud, canEdit, teamRoles } from './data.js';
 import { fileLimitMb } from './config.js';
 import { TEAM, clampMembers, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers } from './plans.js';
+import * as skel from './skeleton.js';
 import { requireUser, planOf, planName, coverHtml } from './views.js';
 import { formatPrice, CURRENCIES } from './sales.js';
 import { makeLogo, MediaError } from './media.js';
@@ -259,7 +260,7 @@ export async function stats(main, pubId = null) {
   const plan = team ? 'team' : planOf(user);
   const maxDays = plan === 'free' ? 0 : plan === 'starter' ? 30 : 3650;
   const range = Math.min(statsRange, Math.max(maxDays, 7));
-  host.innerHTML = '<p class="notice">Loading statistics</p>';
+  host.innerHTML = skel.dash('stats');
 
   let pubs = [];
   let data = null;
@@ -272,6 +273,7 @@ export async function stats(main, pubId = null) {
   }
   const pub = pubId ? pubs.find((p) => p.id === pubId) : null;
   if (pubId && !pub) { host.innerHTML = '<p class="notice">That publication is not in your account.</p>'; return null; }
+  if (!main.isConnected) return null;
   const title = pub ? pub.title : team ? `${team.name}: statistics` : 'Statistics';
   setTitle(pub ? `${pub.title}: statistics` : team ? `${team.name}: statistics` : 'Statistics');
   const totalViews = (pub ? [pub] : pubs).reduce((s, p) => s + (Number(p.views) || 0), 0);
@@ -362,7 +364,7 @@ export async function team(main) {
   if (!user) return null;
   const host = dashShell(main, 'team', user);
   const c = await cloud();
-  host.innerHTML = '<p class="notice">Loading</p>';
+  host.innerHTML = skel.dash('list');
   const head = (lede) => `<header class="dash__head"><h1>Team</h1><p>${lede}</p></header>`;
   const roles = await c.myTeamRoles(true);
   if (!c.canTeams()) {
@@ -589,7 +591,7 @@ export async function plan(main, justPaid = false) {
     </section>`;
   host.innerHTML = `
     <header class="dash__head"><h1>Your plan</h1><p>What your account includes today.</p></header>
-    ${justPaid ? '<p class="notice notice--note" data-paying role="status">Payment received. Switching your plan on...</p>' : ''}
+    ${justPaid ? '<p class="notice notice--note" data-paying role="status">Payment received. Switching your plan on…</p>' : ''}
     <section class="plan-box">
       <div>
         <p class="kicker">Current plan</p>
@@ -622,7 +624,7 @@ export async function plan(main, justPaid = false) {
     bindMembersSteppers(host, (n, el) => { if (el.closest('[data-seats-form]')) { want = clampMembers(n); refresh(); } });
     save.addEventListener('click', async () => {
       err.hidden = true;
-      save.disabled = true; save.textContent = 'Updating...';
+      save.disabled = true; save.textContent = 'Updating…';
       try {
         await c.changeTeamMembers(want);
       } catch (ex) {
@@ -646,7 +648,7 @@ export async function plan(main, justPaid = false) {
     const btn = e.currentTarget;
     const err = $('[data-plan-error]', host);
     err.hidden = true;
-    btn.disabled = true; btn.textContent = 'Opening...';
+    btn.disabled = true; btn.textContent = 'Opening…';
     try { await c.openBillingPortal(); } catch (ex) {
       err.textContent = ex.message || 'Could not open billing. Try again.'; err.hidden = false;
       btn.disabled = false; btn.textContent = 'Manage billing';
@@ -683,7 +685,7 @@ export async function collections(main) {
   if (!user) return null;
   const host = dashShell(main, 'collections', user);
   const c = await cloud();
-  host.innerHTML = '<p class="notice">Loading collections</p>';
+  host.innerHTML = skel.dash('list', 'Collections');
   let list; let pubs;
   try {
     [list, pubs] = await Promise.all([c.listCollections(user.id), c.myPubs()]);
@@ -841,10 +843,11 @@ export async function links(main, pubId) {
   if (!user) return null;
   const host = dashShell(main, 'publications', user);
   const c = await cloud();
-  host.innerHTML = '<p class="notice">Loading pages</p>';
+  host.innerHTML = skel.dash('form');
   const pub = await c.getPub(pubId).catch(() => null);
   if (pub?.teamId) await teamRoles();
   if (!pub || !canEdit(pub, user)) { host.innerHTML = '<p class="notice">That publication is not in your account or your team.</p>'; return null; }
+  if (!main.isConnected) return null;
   setTitle(`Links: ${pub.title}`);
   // A team book follows the team owner's plan, which the database checks.
   const allowed = pub.teamId || planOf(user) !== 'free';
@@ -1000,7 +1003,7 @@ export async function sales(main) {
   const user = await requireUser(main, { title: 'Sign in to sell your publications.', lede: 'Set a price, show a few pages free, and get paid through Stripe.', returnTo: '#/dashboard/sales' });
   if (!user) return null;
   const host = dashShell(main, 'sales', user);
-  host.innerHTML = '<div class="dash__head"><h1>Sales</h1></div><p class="meta">Loading...</p>';
+  host.innerHTML = skel.dash('list', 'Sales');
   const c = await cloud();
   if (!c.canSell()) {
     host.innerHTML = '<div class="dash__head"><h1>Sales</h1></div><p class="notice">Selling needs the 0011_sales.sql database update and the Stripe functions. See SETUP-SUPABASE.md.</p>';
@@ -1044,9 +1047,9 @@ export async function sales(main) {
             <span class="meta">${p.pages || 0} ${p.pages === 1 ? 'page' : 'pages'}${p.visibility !== 'public' ? `, ${esc(p.visibility)}: make it public to sell` : ''}</span>
             <span class="meta">${p.price != null ? `For sale at ${esc(formatPrice(p.price, p.currency))}` : 'Free'}</span></div></div>
           <form class="price-row__form" data-price-form>
-            <label><span>Price</span><input name="price" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
+            <label><span>Price</span><input name="price" autocomplete="off" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
             <label><span>Currency</span><select name="currency" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>${CURRENCIES.map(([v, n]) => `<option value="${v}"${v === p.currency ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-            <label><span>Free pages</span><input name="preview" type="number" min="0" max="50" value="${p.previewPages}" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
+            <label><span>Free pages</span><input name="preview" autocomplete="off" type="number" min="0" max="50" value="${p.previewPages}" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
             <div class="price-row__btns">
               <button class="btn btn--small btn--primary" type="submit" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>Save</button>
               ${p.price != null ? '<button class="btn btn--small" type="button" data-free>Make free</button>' : ''}
@@ -1064,7 +1067,7 @@ export async function sales(main) {
 
   const busy = (btn, on, label) => { btn.disabled = on; if (label) btn.textContent = label; };
   $('[data-onboard]', host)?.addEventListener('click', async (e) => {
-    busy(e.currentTarget, true, 'Opening Stripe...');
+    busy(e.currentTarget, true, 'Opening Stripe…');
     try { await c.startOnboarding(); } catch (err) { toast(err.message); busy(e.currentTarget, false, 'Connect Stripe'); }
   });
   $('[data-stripe]', host)?.addEventListener('click', async (e) => {
@@ -1107,7 +1110,7 @@ export async function purchases(main) {
   const user = await requireUser(main, { title: 'Sign in to see your purchases.', lede: 'Publications you buy stay here, ready to read on any device.', returnTo: '#/dashboard/purchases' });
   if (!user) return null;
   const host = dashShell(main, 'purchases', user);
-  host.innerHTML = '<div class="dash__head"><h1>Purchases</h1></div><p class="meta">Loading...</p>';
+  host.innerHTML = skel.dash('list', 'Purchases');
   const list = await (await cloud()).listMyPurchases().catch(() => []);
   host.innerHTML = `
     <div class="dash__head"><h1>Purchases</h1><p>Publications you bought. Open them any time, on any device where you sign in.</p></div>
@@ -1149,7 +1152,7 @@ export async function branding(main) {
       <div class="brand-logo">
         <div class="brand-logo__img" data-logo-box>${b.logoUrl ? `<img src="${esc(b.logoUrl)}" alt="Your logo">` : '<span class="meta">None</span>'}</div>
         <div>
-          <input id="b-logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" class="vh">
+          <input id="b-logo" name="b-logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" class="vh">
           <label class="btn" for="b-logo">Choose image</label>
           <button class="btn" type="button" data-logo-remove ${b.logoUrl ? '' : 'hidden'}>Remove</button>
         </div>
@@ -1160,9 +1163,9 @@ export async function branding(main) {
     <fieldset>
       <legend>Accent colour</legend>
       <div class="brand-color">
-        <input id="b-pick" type="color" value="${HEX.test(b.color) ? b.color : '#C8321E'}" aria-label="Pick a colour">
+        <input id="b-pick" name="b-pick" type="color" value="${HEX.test(b.color) ? b.color : '#C8321E'}" aria-label="Pick a colour">
         <label class="vh" for="b-color">Hex colour</label>
-        <input id="b-color" type="text" maxlength="7" placeholder="#C8321E" value="${esc(b.color)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-color-err">
+        <input id="b-color" name="b-color" type="text" maxlength="7" placeholder="#C8321E" value="${esc(b.color)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-color-err">
         <button class="btn" type="button" data-color-clear>Use Pagewright red</button>
       </div>
       <span class="hint">Used for the progress slider and active states in the reader. Pick one that reads well on a light background.</span>
@@ -1179,9 +1182,9 @@ export async function branding(main) {
       <label><input type="radio" name="back" value="custom" ${custom ? 'checked' : ''}><span><strong>My own</strong><br><span class="meta">Your logo, a short line of text and a link.</span></span></label>
       <div class="field" data-custom ${custom ? '' : 'hidden'}>
         <label for="b-text">Short line of text (optional)</label>
-        <input id="b-text" type="text" maxlength="120" value="${esc(b.backText)}" placeholder="Thanks for reading. Visit our shop.">
+        <input id="b-text" name="b-text" autocomplete="off" type="text" maxlength="120" value="${esc(b.backText)}" placeholder="Thanks for reading. Visit our shop.">
         <label for="b-url">Link (optional, https only)</label>
-        <input id="b-url" type="url" inputmode="url" maxlength="500" value="${esc(b.backUrl)}" placeholder="https://example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-url-err">
+        <input id="b-url" name="b-url" type="url" inputmode="url" maxlength="500" value="${esc(b.backUrl)}" placeholder="https://example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="b-url-err">
         <span class="field-error" id="b-url-err" aria-live="polite"></span>
         <span class="hint">Shown on the back cover of books with an odd page count of three or more, where the reader has one.</span>
       </div>
@@ -1245,7 +1248,7 @@ export async function branding(main) {
     if (!checkColor()) { colorEl.focus(); return; }
     if (mode === 'custom' && !checkUrl()) { urlEl.focus(); return; }
     const btn = $('[type="submit"]', form);
-    btn.disabled = true; btn.textContent = 'Saving...';
+    btn.disabled = true; btn.textContent = 'Saving…';
     try {
       await c.saveBranding({
         color: colorEl.value.trim(),

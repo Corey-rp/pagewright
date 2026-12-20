@@ -439,7 +439,7 @@ export function help(main, slug = null) {
       <div class="help-search">
         ${icon('search')}
         <label class="vh" for="help-q">Search help</label>
-        <input id="help-q" type="search" placeholder="Search, for example: embed, private, file size" autocomplete="off">
+        <input id="help-q" name="help-q" type="search" placeholder="Search, for example: embed, private, file size" autocomplete="off">
       </div>
       <p class="help-popular"><span>Popular:</span>${pop.map((x) => `<a href="#/help/${x.id}">${x.q}</a>`).join('')}</p>
     </div>
@@ -539,7 +539,7 @@ const LEGAL_PAGES = {
         '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
       ]],
       ['h', 'What stays on your device'],
-      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid) in local storage. Pagewright sets no advertising or tracking cookies. Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
+      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid, accessibility settings) in local storage. Pagewright sets no advertising or tracking cookies. Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
       ['h', 'Why we use it'],
       ['p', 'To run your account, show your publications to the people you choose, process purchases and pay publishers, prevent abuse and fraud, give publishers their statistics, keep records the law requires, and improve the site.'],
       ['h', 'Who else handles it'],

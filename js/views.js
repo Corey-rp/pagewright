@@ -10,6 +10,7 @@ import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
 import { Reader } from './reader.js';
+import * as skel from './skeleton.js';
 import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
@@ -127,7 +128,7 @@ export async function home(main) {
       <h2 class="section__title" id="shelf-title">On the shelf</h2>
       <a class="text-link" href="#/explore">See everything</a>
     </div>
-    <div class="shelf" data-shelf></div>
+    <div class="shelf" data-shelf hidden></div>${skel.shelf()}
   </section>
 
   <section class="section wrap how" aria-labelledby="how-title">
@@ -161,6 +162,9 @@ export async function home(main) {
   const pubs = await getAllPubs();
   const shelf = $('[data-shelf]', main);
   if (!shelf) return;
+  skel.clear(main);
+  shelf.hidden = false;
+  skel.handoff(shelf);
   shelf.innerHTML = pubs.slice(0, 3).map((p, i) => `
     <a class="shelf__item" href="#/doc/${esc(p.id)}">
       ${coverHtml(p, { eager: i === 0 })}
@@ -326,7 +330,7 @@ export async function pricing(main) {
   const buy = async (plan, interval, btn, members = null) => {
     if (checkoutOpening) return; // one checkout at a time, even if the yearly toggle redraws the buttons
     checkoutOpening = true;
-    if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Opening checkout...'; }
+    if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Opening checkout…'; }
     try {
       await (await cloud()).startPlanCheckout(plan, interval, members);
     } catch (err) {
@@ -382,15 +386,17 @@ export async function explore(main) {
       <div class="search">
         ${icon('search')}
         <label class="vh" for="q">Search publications</label>
-        <input id="q" type="search" placeholder="Search titles and descriptions" value="${esc(exploreState.q)}" autocomplete="off">
+        <input id="q" name="q" type="search" placeholder="Search titles and descriptions" value="${esc(exploreState.q)}" autocomplete="off">
       </div>
-      <div class="chips" role="group" aria-label="Filter by category"></div>
+      <div class="chips" role="group" aria-label="Filter by category">${skel.chips()}</div>
     </div>
-    <div class="grid" aria-live="polite" aria-busy="true"></div>
+    <div class="grid" aria-live="polite" aria-busy="true" hidden></div>
+    ${skel.cards(8)}
   </div>`;
   const chips = $('.chips', main);
   const grid = $('.grid', main);
   const all = await getAllPubs();
+  if (!chips.isConnected) return null; // a newer page replaced this one while it loaded
   const cats = ['All', ...new Set([...all.map((p) => p.category).filter(Boolean)])];
   if (!cats.includes(exploreState.cat)) exploreState.cat = 'All';
   let seq = 0;
@@ -401,9 +407,14 @@ export async function explore(main) {
   const draw = async () => {
     const my = ++seq;
     grid.setAttribute('aria-busy', 'true');
-    const list = (exploreState.q || exploreState.cat !== 'All') ? await getAllPubs({ q: exploreState.q, category: exploreState.cat }) : all;
+    let list = null;
+    try {
+      list = (exploreState.q || exploreState.cat !== 'All') ? await getAllPubs({ q: exploreState.q, category: exploreState.cat }) : all;
+    } catch (err) { console.error(err); }
     if (my !== seq) return;
     grid.setAttribute('aria-busy', 'false');
+    if (grid.hidden) { skel.clear(main); grid.hidden = false; skel.handoff(grid); }
+    if (!list) { grid.innerHTML = '<p class="notice">Could not search just now. Check your connection and try again.</p>'; return; }
     grid.innerHTML = list.length ? list.map((p) => cardHtml(p)).join('')
       : `<div class="empty"><h2>Nothing matches yet.</h2><p>Try another word or category, or <a href="#/upload">publish something</a> of your own.</p></div>`;
   };
@@ -440,7 +451,7 @@ function pagesEditorHtml(limitMb) {
         <div class="add-link">
           <label for="link-url">Add a link</label>
           <div class="add-link__row">
-            <input id="link-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/watch?v=..." aria-describedby="link-hint link-error">
+            <input id="link-url" name="link-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" aria-describedby="link-hint link-error">
             <button class="btn" type="button" data-add-link>Add</button>
           </div>
           <span class="hint" id="link-hint">A YouTube or Vimeo video, Instagram post or reel, TikTok video, X post, Spotify track, album, playlist or episode, or SoundCloud track. Each link becomes a page.</span>
@@ -741,6 +752,7 @@ export async function upload(main) {
 export async function editPages(main, id) {
   const p = await getPub(id).catch(() => null);
   if (!p) return notFound(main);
+  if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(`Edit pages: ${p.title}`);
   const user = p.source === 'cloud' ? await getUser() : null;
   if (p.teamId) await teamRoles();
@@ -816,8 +828,10 @@ export async function editPages(main, id) {
 
 // ------------------------------------------------------------------ publication page
 export async function doc(main, id, paid = false) {
+  main.innerHTML = skel.docPage();
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) return notFound(main);
+  if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(p.title, p.description);
   const user = p.source === 'cloud' ? await getUser() : null;
   if (p.teamId) await teamRoles();
@@ -863,7 +877,7 @@ export async function doc(main, id, paid = false) {
         ${mayDelete ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
-      ${locked ? '<p class="doc__note" data-paying hidden>Payment received. Unlocking your copy...</p>' : ''}
+      ${locked ? '<p class="doc__note" data-paying hidden>Payment received. Unlocking your copy…</p>' : ''}
       ${isOwner && p.price != null ? `<p class="doc__note">For sale at ${esc(priceLabel)}. Readers see the first ${p.previewPages} pages free. Change it under <a href="#/dashboard/sales">Dashboard, Sales</a>.</p>` : ''}
       ${p.source === 'local' ? '<p class="doc__note">Stored in this browser. View counts are counted on this device only.</p>'
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
@@ -878,7 +892,9 @@ export async function doc(main, id, paid = false) {
   ${p.source === 'cloud' && p.status !== 'draft' ? '<section class="wrap comments" data-comments aria-labelledby="comments-h"></section>' : ''}`;
   const shareEl = $('.share', main);
   if (shareEl) bindShare(shareEl);
+  skel.handoff(main);
   const commentsSlot = $('[data-comments]', main);
+  if (commentsSlot) { commentsSlot.setAttribute('aria-busy', 'true'); commentsSlot.innerHTML = skel.comments(); }
   if (commentsSlot) mountComments(commentsSlot, p, user, canManage);
   // Editing a team book opens the team library, not the personal one.
   $('[data-scope-to]', main)?.addEventListener('click', (e) => {
@@ -940,9 +956,11 @@ async function mountComments(slot, p, user, isOwner) {
     data = await (await cloud()).getComments(p.id);
   } catch (err) {
     console.error(err);
+    slot.setAttribute('aria-busy', 'false');
     slot.innerHTML = '<p class="notice">Comments could not be loaded right now.</p>';
     return;
   }
+  slot.setAttribute('aria-busy', 'false');
   if (!data) { slot.hidden = true; return; }
   let { allowed, items } = data;
   const pageMax = p.kind === 'video' ? 0 : Number(p.pages) || 0;
@@ -970,7 +988,7 @@ async function mountComments(slot, p, user, isOwner) {
     if (!user) return '<p class="comments__signin"><a href="#/signin" data-signin>Sign in</a> or <a href="#/signin/create" data-signin>create a free account</a> to join the conversation.</p>';
     return `<form class="comments__form" novalidate>
       <label class="vh" for="comment-body">Your comment</label>
-      <textarea id="comment-body" name="body" rows="3" maxlength="${COMMENT_MAX}" placeholder="Add a comment..." required></textarea>
+      <textarea id="comment-body" name="body" rows="3" maxlength="${COMMENT_MAX}" placeholder="Add a comment…" required></textarea>
       <div class="comments__row">
         ${pageMax > 1 ? `<label class="comments__pagefield">About page <input type="number" name="page" min="1" max="${pageMax}" inputmode="numeric" placeholder="any"></label>` : ''}
         <span class="meta" data-left aria-live="polite"></span>
@@ -1064,13 +1082,16 @@ async function mountComments(slot, p, user, isOwner) {
 
 // ------------------------------------------------------------------ reader / embed
 export async function read(main, id, page, embed = false, pin = null) {
+  main.innerHTML = skel.readerPage();
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) {
     if (embed) { main.innerHTML = '<p class="notice wrap">This publication is not available.</p>'; return null; }
     return notFound(main);
   }
+  if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(p.title, p.description);
   const branding = await getBranding(p);
+  if (!main.isConnected) return null;
   const viewer = p.kind === 'video'
     ? new VideoPlayer(main, p, { embed, branding })
     : new Reader(main, p, { embed, startPage: Math.max(0, (Number(page) || 1) - 1), pin, branding });
@@ -1108,7 +1129,7 @@ function bindUsernameCheck(input, out, { mine: mineOpt = '', onChange } = {}) {
     if (!HANDLE_RE.test(v)) { show('invalid', `Use ${HANDLE_RULE}`); return Promise.resolve(); }
     const mine = mineNow();
     if (mine && v === mine) { show('ok', 'This is your current username.'); return Promise.resolve(); }
-    show('checking', 'Checking...');
+    show('checking', 'Checking…');
     pending = cloud().then((c) => c.isHandleAvailable(v, mine)).then((free) => {
       if (my === seq) show(free ? 'ok' : 'taken', free ? 'Available' : 'Taken');
     }).catch(() => { if (my === seq) show('error', 'Could not check right now. You can still try.'); });
@@ -1121,7 +1142,7 @@ function bindUsernameCheck(input, out, { mine: mineOpt = '', onChange } = {}) {
     clearTimeout(timer);
     seq++;
     if (!clean) { show('empty', ''); return; }
-    show('checking', 'Checking...');
+    show('checking', 'Checking…');
     timer = setTimeout(run, 400);
   });
   if (input.value) run();
@@ -1350,16 +1371,17 @@ export async function me(main) {
       <h1>${esc(team.name)}</h1>
       <p>${mayEdit ? 'Books shared with the team. Editors can change pages and details; only the owner, or the editor who added a book, can delete it.' : 'You are a viewer, so you can read every team book but not change them.'} <a href="#/t/${esc(team.handle)}">View the team page</a>.</p>
     </header>
-    <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>` : `
+    <div class="mine" aria-live="polite" aria-busy="true">${skel.rows(3)}</div>` : `
     <header class="dash__head">
       <h1>Publications</h1>
       <p>Edit titles, descriptions and permissions, or delete what you no longer want public. <a href="#/u/${esc(user.profile?.handle || '')}">View your public profile</a>.</p>
       ${RANDOM_HANDLE_RE.test(user.profile?.handle || '') ? '<p class="username-prompt">Choose a username so people can find your profile. <a class="text-link" href="#/settings">Choose a username</a></p>' : ''}
     </header>
-    <div class="mine" aria-live="polite"><p class="notice">Loading</p></div>`;
+    <div class="mine" aria-live="polite" aria-busy="true">${skel.rows(3)}</div>`;
   const box = $('.mine', main);
   let pubs = [];
-  try { pubs = await c.myPubs(team?.team_id); } catch (err) { box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
+  try { pubs = await c.myPubs(team?.team_id); } catch (err) { box.setAttribute('aria-busy', 'false'); box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
+  box.setAttribute('aria-busy', 'false');
   const row = (p) => `
     <li class="mine__item" data-id="${esc(p.id)}">
       <a class="mine__cover" href="#/doc/${esc(p.id)}" tabindex="-1" aria-hidden="true">${coverHtml(p)}</a>
@@ -1471,9 +1493,11 @@ export async function me(main) {
 // ------------------------------------------------------------------ publisher profile
 export async function profile(main, handle) {
   if (!cloudMode) { needsCloud(main, 'Publisher profiles'); return null; }
+  main.innerHTML = skel.profilePage();
   const c = await cloud();
   const prof = await c.getProfileByHandle(handle).catch(() => null);
   if (!prof) return notFound(main, 'No publisher by that name.');
+  if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(prof.display_name || prof.handle);
   const user = c.getUser();
   main.innerHTML = `
@@ -1491,7 +1515,8 @@ export async function profile(main, handle) {
     </header>
     <div class="shelf-tabs" role="tablist" aria-label="Collections" hidden></div>
     <p class="shelf-desc" hidden></p>
-    <div class="grid" aria-live="polite" id="shelf-grid"></div>
+    <div class="grid" aria-live="polite" id="shelf-grid" hidden></div>
+    ${skel.cards(6)}
   </div>`;
   const [pubs, cols] = await Promise.all([
     c.listPubs({ owner: prof.id, limit: 200 }).catch(() => []),
@@ -1503,6 +1528,7 @@ export async function profile(main, handle) {
   const grid = $('.grid', main);
   const desc = $('.shelf-desc', main);
   const show = (key) => {
+    if (grid.hidden) { skel.clear(main); grid.hidden = false; skel.handoff(grid); }
     const col = shelves.find((x) => x.id === key);
     const list = col ? col.pubs : pubs;
     grid.innerHTML = list.length ? list.map((p) => cardHtml(p)).join('') : '<div class="empty"><h2>Nothing published yet.</h2></div>';
@@ -1532,6 +1558,7 @@ export async function profile(main, handle) {
 /** The public page of a team: its name, bio and public books. Not found unless the team is on the Team plan. */
 export async function teamProfile(main, handle) {
   if (!cloudMode) { needsCloud(main, 'Team pages'); return null; }
+  main.innerHTML = skel.profilePage();
   const c = await cloud();
   let res;
   try { res = await c.getTeamProfile(handle); } catch (err) {
@@ -1541,6 +1568,7 @@ export async function teamProfile(main, handle) {
   }
   if (!res) return notFound(main, 'No team by that name.');
   const { team, pubs } = res;
+  if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(team.name);
   const mine = (await c.myTeamRoles()).find((r) => r.team_id === team.id && r.active);
   main.innerHTML = `
@@ -1678,6 +1706,7 @@ export async function settings(main) {
 }
 
 export function notFound(main, heading = 'This publication is not on the shelf.') {
+  if (!main.isConnected) return null;
   setTitle('Not found');
   main.innerHTML = `
   <div class="wrap not-found">

@@ -5,6 +5,7 @@
 import { esc, icon, setTitle, toast, formatBytes, prefersReducedMotion, $ } from './ui.js';
 import { cloudMode, getPub, getUser, getPages, getPdfSource } from './data.js';
 import { requireUser, notFound } from './views.js';
+import * as skel from './skeleton.js';
 import { dashShell } from './dashboard.js';
 import { openPdf, renderPage } from './pdf.js';
 import { trackEvent } from './analytics.js';
@@ -157,7 +158,7 @@ export async function gifMaker(main, id) {
   let host;
   if (user) host = dashShell(main, 'publications', user);
   else { main.innerHTML = '<div class="wrap gifm-wrap" data-host></div>'; host = $('[data-host]', main); }
-  host.innerHTML = '<p class="notice">Loading pages</p>';
+  host.innerHTML = skel.dash('form');
   const pub = await getPub(id).catch(() => null);
   if (!pub) return notFound(main);
   const isOwner = pub.source === 'local' || (user && pub.owner === user.id);
@@ -166,6 +167,7 @@ export async function gifMaker(main, id) {
       <h1>Make a GIF</h1>`;
   if (!isOwner) { host.innerHTML = `${head}</header><p class="notice">You can make GIFs of your own publications. <a href="#/doc/${esc(pub.id)}">Back to the publication</a></p>`; return null; }
   if (pub.kind === 'video') { host.innerHTML = `${head}</header><p class="notice">GIFs are made from pages, and this is a video.</p>`; return null; }
+  if (!main.isConnected) return null;
   setTitle(`GIF: ${pub.title}`);
 
   // Every page in book order. Video and embedded pages are kept as gaps so page numbers still match.
@@ -279,7 +281,7 @@ export async function gifMaker(main, id) {
     const token = ++previewToken;
     const list = picked();
     if (!list.length) { note.textContent = 'There are no picture pages in that range.'; return; }
-    note.textContent = 'Loading pages';
+    note.textContent = 'Loading pages…';
     let pages; let w; let h;
     try {
       ({ w, h } = await dims(list));

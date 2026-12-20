@@ -7,6 +7,7 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 
 const PATHS = {
+  accessibility: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="7.8" r="1.2"/><path d="M7 10.6l5 1 5-1M12 11.6v3.2M9.6 18.4l2.4-3.6 2.4 3.6"/>',
   'chevron-down': '<path d="M6 9l6 6 6-6"/>',
   'arrow-right': '<path d="M5 12h14M13 6l6 6-6 6"/>',
   code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>',
@@ -83,8 +84,8 @@ export function timeAgo(iso) {
 }
 
 export function formatBytes(n) {
-  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))}\u00A0KB`;
+  return `${(n / 1024 / 1024).toFixed(1)}\u00A0MB`;
 }
 
 /** Absolute URL of the site root (works under any GitHub Pages subpath). */
@@ -110,7 +111,10 @@ export async function copyText(text) {
   }
 }
 
-export const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const prefersReducedMotion = () => document.documentElement.dataset.motion === 'reduce' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The accessibility settings button; the panel itself lives in a11y.js. */
+export const a11yOpener = (cls = 'icon-btn a11y-open') => `<button class="${cls}" type="button" popovertarget="pw-a11y" aria-haspopup="dialog" aria-expanded="false" aria-label="Accessibility settings" title="Accessibility settings">${icon('accessibility')}</button>`;
 
 const SITE_TITLE = 'Pagewright: PDFs that turn their own pages';
 const SITE_DESC = 'Pagewright turns PDFs, photos and video into page-turning flipbooks you can share, embed and read like print.';

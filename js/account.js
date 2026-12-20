@@ -37,7 +37,7 @@ export function accountSections(main, c, prof) {
         <li>Your sign-in is shared with other reupd services and stays. Deleting here only removes Pagewright data.</li>
         <li>Payment records held by Stripe, and sales records Pagewright must keep for tax and accounting.</li>
       </ul>
-      <div class="zone__checks" data-checks aria-live="polite"><p class="meta">Checking whether your account can be deleted...</p></div>
+      <div class="zone__checks" data-checks aria-live="polite"><p class="meta">Checking whether your account can be deleted…</p></div>
       <div class="gate__actions"><button class="btn btn--danger" type="button" data-delete disabled>${icon('trash')}Delete my account</button></div>
     </section>`;
   main.querySelector('.wrap').append(host);
@@ -48,7 +48,7 @@ export function accountSections(main, c, prof) {
     expErr.hidden = true;
     expBtn.disabled = true;
     const label = expBtn.innerHTML;
-    expBtn.textContent = 'Preparing your file...';
+    expBtn.textContent = 'Preparing your file…';
     try {
       const name = await c.exportMyDataFile();
       toast(`Saved ${name}`);
@@ -138,7 +138,7 @@ function openDeleteDialog(c, prof, chk, host) {
     err.hidden = true;
     go.disabled = true; input.disabled = true;
     try {
-      await c.deleteMyAccount((msg) => { status.textContent = `${msg}...`; });
+      await c.deleteMyAccount((msg) => { status.textContent = `${msg}…`; });
       busy = false;
       dlg.close();
       location.hash = '#/account-deleted';

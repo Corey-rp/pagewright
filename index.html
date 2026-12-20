@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pagewright: PDFs that turn their own pages</title>
   <meta name="description" content="Pagewright turns PDFs, photos and video into page-turning flipbooks you can share, embed and read like print.">
   <meta name="theme-color" content="#F5F1E8">
@@ -23,48 +23,52 @@
   <link rel="icon" href="images/logo/pagewright-mark-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="images/logo/pagewright-mark-64.png" type="image/png" sizes="64x64">
   <link rel="apple-touch-icon" href="images/logo/pagewright-mark-180.png">
+  <link rel="preconnect" href="https://lylnqnxtxrsxdeoezpji.supabase.co" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600&display=swap">
+  <script>try{var s=JSON.parse(localStorage.getItem('pw:a11y')),d=document.documentElement.dataset;if(s){if(s.text==='lg'||s.text==='xl')d.text=s.text;if(s.contrast===true)d.contrast='more';if(s.motion===true)d.motion='reduce';if(s.links===true)d.links='underline';if(s.font===true)d.font='plain'}}catch(e){}</script>
   <!-- stamp:start (written by tools/stamp.mjs; do not edit by hand) -->
   <script type="importmap">
   {
     "imports": {
-      "./js/account.js": "./js/account.js?v=59003b2212",
+      "./js/a11y.js": "./js/a11y.js?v=f382dbdcb9",
+      "./js/account.js": "./js/account.js?v=d8310d2972",
       "./js/analytics.js": "./js/analytics.js?v=96c1f4d366",
-      "./js/app.js": "./js/app.js?v=c07d7c4fb6",
+      "./js/app.js": "./js/app.js?v=b99fc4452c",
       "./js/cloud.js": "./js/cloud.js?v=49dfbda420",
       "./js/config.js": "./js/config.js?v=036ec666f9",
-      "./js/content.js": "./js/content.js?v=e9223fd542",
+      "./js/content.js": "./js/content.js?v=2feca15fd4",
       "./js/csv.js": "./js/csv.js?v=1cde872672",
-      "./js/dashboard.js": "./js/dashboard.js?v=90882c865a",
+      "./js/dashboard.js": "./js/dashboard.js?v=643ba1230f",
       "./js/data.js": "./js/data.js?v=ca647bc8e8",
       "./js/download.js": "./js/download.js?v=64773384b6",
       "./js/embeds.js": "./js/embeds.js?v=bc9ff87e0d",
-      "./js/gif.js": "./js/gif.js?v=a286bc20e1",
+      "./js/gif.js": "./js/gif.js?v=371db85e72",
       "./js/media.js": "./js/media.js?v=fd2807c66b",
       "./js/pagelinks.js": "./js/pagelinks.js?v=4c3c4c2b03",
       "./js/pdf.js": "./js/pdf.js?v=ebd901ce54",
       "./js/pins.js": "./js/pins.js?v=ea2f7f7853",
       "./js/plans.js": "./js/plans.js?v=1ecd555b1c",
-      "./js/player.js": "./js/player.js?v=abd15023f3",
+      "./js/player.js": "./js/player.js?v=d5044a6409",
       "./js/promo.js": "./js/promo.js?v=8329eb1233",
       "./js/qr.js": "./js/qr.js?v=afe1700250",
-      "./js/reader.js": "./js/reader.js?v=c6994d695c",
+      "./js/reader.js": "./js/reader.js?v=6ca749b0a3",
       "./js/readstats.js": "./js/readstats.js?v=50d03bd5c0",
       "./js/sales.js": "./js/sales.js?v=9d3e05c50a",
       "./js/share.js": "./js/share.js?v=891333b5b0",
+      "./js/skeleton.js": "./js/skeleton.js?v=1f6ab1cd56",
       "./js/socials.js": "./js/socials.js?v=6bb0b21dd3",
       "./js/sorter.js": "./js/sorter.js?v=88f3dbb652",
       "./js/sound.js": "./js/sound.js?v=2ec97a5089",
       "./js/store.js": "./js/store.js?v=08ddd281d1",
-      "./js/ui.js": "./js/ui.js?v=033891a3c8",
-      "./js/views.js": "./js/views.js?v=2a7d5db812"
+      "./js/ui.js": "./js/ui.js?v=76fd43aceb",
+      "./js/views.js": "./js/views.js?v=06e8460ca5"
     }
   }
   </script>
-  <link rel="stylesheet" href="css/styles.css?v=4a85df3ad3">
-  <link rel="modulepreload" href="js/app.js?v=c07d7c4fb6">
+  <link rel="stylesheet" href="css/styles.css?v=609d540be7">
+  <link rel="modulepreload" href="js/app.js?v=b99fc4452c">
   <!-- stamp:end -->
   <script type="application/ld+json">
   {
@@ -89,7 +93,7 @@
 
   <header class="site-header" id="site-header">
     <div class="site-header__inner">
-      <a class="wordmark" href="#/" aria-label="Pagewright home"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</a>
+      <a class="wordmark" translate="no" href="#/" aria-label="Pagewright home"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</a>
       <nav class="site-nav" aria-label="Main">
         <a href="#/explore" data-nav="explore">Explore</a>
         <div class="nav-drop nav-wide">
@@ -107,6 +111,7 @@
         </div>
         <a href="#/upload" data-nav="upload" class="btn btn--small btn--primary">Publish</a>
         <div class="account" id="account"></div>
+        <button class="icon-btn a11y-open a11y-open--header" type="button" popovertarget="pw-a11y" aria-haspopup="dialog" aria-expanded="false" aria-label="Accessibility settings" title="Accessibility settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="7.8" r="1.2"/><path d="M7 10.6l5 1 5-1M12 11.6v3.2M9.6 18.4l2.4-3.6 2.4 3.6"/></svg></button>
         <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav"><span class="vh">Menu</span><svg class="icon icon--menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><svg class="icon icon--close" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </nav>
     </div>
@@ -131,7 +136,7 @@
   <footer class="site-footer" id="site-footer">
     <div class="site-footer__inner">
       <div class="site-footer__brand">
-        <p class="wordmark wordmark--footer"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</p>
+        <p class="wordmark wordmark--footer" translate="no"><img class="wordmark__mark" src="images/logo/pagewright-mark-64.png" alt="" width="30" height="30">Pagewright</p>
         <p id="footer-note">An open, static flipbook publisher. Files you add are prepared and stored in your own browser; nothing is sent to a server.</p>
       </div>
       <nav class="site-footer__nav" aria-label="Footer">
@@ -160,7 +165,7 @@
         </ul>
         <p class="footer-small">All via Unsplash. Photographers for the sample publications are credited on each publication page.</p>
       </div>
-      <p class="site-footer__legal"><span class="site-footer__policies"><a href="#/terms">Terms</a> <a href="#/privacy">Privacy</a> <a href="#/refunds">Refunds</a></span>Page turning by <a href="https://github.com/Nodlik/StPageFlip" rel="noopener">StPageFlip</a> (MIT). PDF rendering by <a href="https://mozilla.github.io/pdf.js/" rel="noopener">PDF.js</a> (Apache 2.0). GIFs by <a href="https://github.com/mattdesl/gifenc" rel="noopener">gifenc</a> (MIT). Accounts and storage by <a href="https://supabase.com" rel="noopener">Supabase</a> (supabase-js, MIT).</p>
+      <p class="site-footer__legal"><span class="site-footer__policies"><a href="#/terms">Terms</a> <a href="#/privacy">Privacy</a> <a href="#/refunds">Refunds</a> <button class="a11y-open a11y-open--link" type="button" popovertarget="pw-a11y" aria-haspopup="dialog" aria-expanded="false" data-a11y-dir="up">Accessibility</button></span>Page turning by <a href="https://github.com/Nodlik/StPageFlip" rel="noopener">StPageFlip</a> (MIT). PDF rendering by <a href="https://mozilla.github.io/pdf.js/" rel="noopener">PDF.js</a> (Apache 2.0). GIFs by <a href="https://github.com/mattdesl/gifenc" rel="noopener">gifenc</a> (MIT). Accounts and storage by <a href="https://supabase.com" rel="noopener">Supabase</a> (supabase-js, MIT).</p>
     </div>
   </footer>
 

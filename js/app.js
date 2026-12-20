@@ -8,13 +8,17 @@ import { accountDeleted } from './account.js';
 import { gifMaker } from './gif.js';
 import { cloudMode, cloud } from './data.js';
 import { esc, toast, icon, $ } from './ui.js';
+import { handoff } from './skeleton.js';
 import { trackView } from './analytics.js';
+import './a11y.js';
 
-const main = document.getElementById('main');
+const mainEl = document.getElementById('main');
+// Each navigation draws into its own element inside <main>. A slow page that finishes after the
+// reader has moved on writes into its old, removed element, so it can never cover the current page.
+let main = mainEl;
 let cleanup = null;
 let lastRoute = null;
 let navSeq = 0;
-let renderedSeq = 0;
 
 const routes = [
   [/^#?\/?$/, () => views.home(main), ''],
@@ -84,25 +88,24 @@ async function router(force = false) {
   closeDrops();
   closeMobileNav();
   window.scrollTo(0, 0);
+  main = document.createElement('div');
+  mainEl.replaceChildren(main);
 
   try {
     const result = entry ? await entry[1](match) : views.notFound(main);
     if (nav !== navSeq) {
-      // A newer navigation started while this view loaded: undo it. If the newer view already
-      // finished, this stale one may have drawn over it, so draw the current page again.
+      // A newer navigation started while this view loaded: undo it.
       if (typeof result === 'function') { try { result(); } catch (err) { console.error(err); } }
-      if (renderedSeq === navSeq) router(true);
       return;
     }
     cleanup = result;
-    renderedSeq = nav;
+    handoff($('[data-dash]', main)); // dashboard pages: one fade from skeleton to content
   } catch (err) {
     console.error(err);
-    if (nav !== navSeq) { if (renderedSeq === navSeq) router(true); return; }
-    renderedSeq = nav;
+    if (nav !== navSeq) return;
     main.innerHTML = '<p class="wrap notice">Something went wrong loading this page. Try reloading.</p>';
   }
-  if (mode !== 'reader' && mode !== 'embed') main.focus({ preventScroll: true });
+  if (mode !== 'reader' && mode !== 'embed') mainEl.focus({ preventScroll: true });
   trackView(route);
 }
 
@@ -286,7 +289,11 @@ if (navToggle && mobileNav) {
     if (!mobileNav.contains(e.target) && !navToggle.contains(e.target)) closeMobileNav();
   });
   mobileNav.addEventListener('click', (e) => { if (e.target.closest('a')) closeMobileNav(); });
-  matchMedia('(min-width: 961px)').addEventListener('change', (e) => { if (e.matches) closeMobileNav(); });
+  // The menu button is hidden above 960px (1080px at larger text, 1200px at the largest): close the menu when it goes.
+  const syncMobileNav = () => { if (getComputedStyle(navToggle).display === 'none') closeMobileNav(); };
+  matchMedia('(min-width: 961px)').addEventListener('change', syncMobileNav);
+  window.addEventListener('resize', syncMobileNav);
+  window.addEventListener('pw:a11y', syncMobileNav);
 }
 
 // Footer copy depends on where publications are stored.
