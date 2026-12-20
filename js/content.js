@@ -29,7 +29,7 @@ const FEATURE_GROUPS = [
     ],
   },
   {
-    id: 'read', title: 'A reader people enjoy', img: 'images/samples/t2.jpg', w: 1200, h: 900, alt: 'A rocky coastline and town by the sea, from the Saltwater Towns sample magazine',
+    id: 'read', title: 'A reader people enjoy', img: 'images/product/phone.webp', w: 780, h: 1560, look: 'phone', alt: 'The Pagewright reader on a phone, showing a painted flower from Night Garden with a comment pinned to it',
     items: [
       ['Real page turns', 'Pages curl and turn like paper, with an optional page sound. A single page on phones, a spread on wider screens.'],
       ['Scroll mode', 'Readers who prefer it can switch to one long column of pages.'],
@@ -38,7 +38,7 @@ const FEATURE_GROUPS = [
     ],
   },
   {
-    id: 'share', title: 'Share it anywhere',
+    id: 'share', title: 'Share it anywhere', img: 'images/product/share.webp', w: 1320, h: 1220, look: 'panel', alt: 'The share panel on a publication page: a link, an embed code, buttons to post it and a QR code',
     items: [
       ['Links and embeds', 'A link for every publication and an embed code for your own website, both free.'],
       ['Downloads', 'Let readers save a PDF of the book or the original file, or switch downloads off.'],
@@ -55,7 +55,7 @@ const FEATURE_GROUPS = [
     ],
   },
   {
-    id: 'stats', title: 'See what gets read', img: 'images/samples/c3.jpg', w: 1200, h: 800, alt: 'A white mug on a blue backdrop, from the Low Tide Pottery sample catalogue',
+    id: 'stats', title: 'See what gets read',
     items: [
       ['Views', 'A running count for every publication, on every plan.'],
       ['Readers over time', 'Readers per day, how many pages they read and how long they stay.', 'Starter'],
@@ -73,9 +73,10 @@ export function features(main) {
       <h1>Everything between the PDF and the reader.</h1>
       <p>Pagewright turns files you already make into books people page through, then helps you share them and see what gets read.</p>
     </header>
+    <figure class="feat-hero"><img src="images/product/reader.webp" alt="The Pagewright reader open at a spread of Night Garden, with page controls, zoom, comments and sharing" width="1600" height="1075" decoding="async"><figcaption>The reader, open at Night Garden. <a class="text-link" href="#/read/ca984a74-43df-44e0-9b6f-327fed3f29db">Turn the pages yourself</a></figcaption></figure>
     ${FEATURE_GROUPS.map((g, i) => `
     <section class="feat${g.img ? ' feat--img' : ''}${i % 2 ? ' feat--flip' : ''}" id="${g.id}" aria-labelledby="f-${g.id}">
-      ${g.img ? `<img class="feat__img" src="${g.img}" alt="${esc(g.alt)}" width="${g.w}" height="${g.h}" loading="lazy" decoding="async">` : ''}
+      ${g.img ? `<img class="feat__img${g.look ? ` feat__img--${g.look}` : ''}" src="${g.img}" alt="${esc(g.alt)}" width="${g.w}" height="${g.h}" loading="lazy" decoding="async">` : ''}
       <div class="feat__body">
         <h2 id="f-${g.id}">${g.title}</h2>
         <dl class="feat__list">${g.items.map(([t, d, plan]) => `<div><dt>${t}${tag(plan)}</dt><dd>${d}</dd></div>`).join('')}</dl>

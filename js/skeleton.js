@@ -15,7 +15,7 @@ export const cards = (n = 8) => wrap('grid', cardItems(n));
 export const chips = () => ['All', 'Other', 'Art & Design', 'Magazine', 'Travel', 'Food', 'Catalogue']
   .map((t) => `<span class="chip sk" aria-hidden="true">${t.replace('&', '&amp;')}</span>`).join('');
 
-export const shelf = () => wrap('shelf', [0, 1, 2].map(() => `<div class="shelf__item"><div class="cover sk"></div>${bar('34%', '.7rem', '18px')}${bar('80%', '1.4rem', '10px')}${bar('50%', '.8rem', '8px')}</div>`).join(''));
+export const shelf = () => wrap('shelf', [0, 1, 2].map(() => `<div class="shelf__item"><div class="shelf__book"><div class="cover sk"></div></div>${bar('34%', '.7rem', '18px')}${bar('80%', '1.4rem', '10px')}${bar('50%', '.8rem', '8px')}</div>`).join(''));
 
 export const docPage = () => wrap('wrap doc', `
   <div class="doc__cover"><div class="cover sk"></div></div>

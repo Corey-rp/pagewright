@@ -6,6 +6,8 @@ import {
   canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
+import { stageHtml, mountStage, tryHtml, mountTry } from './home.js';
+import { takeFiles } from './handoff.js';
 import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
@@ -56,7 +58,7 @@ export function coverHtml(p, { eager = false } = {}) {
 
 const cardHtml = (p, tag = 'h2') => `
   <article class="card"><a href="#/doc/${esc(p.id)}">
-    ${coverHtml(p)}
+    ${p.kind === 'video' ? coverHtml(p) : `<div class="shelf__book">${coverHtml(p)}</div>`}
     <span class="kicker">${esc(p.category || 'Other')}${p.price != null ? `<span class="price-tag">${esc(formatPrice(p.price, p.currency))}</span>` : ''}</span>
     <${tag}>${esc(p.title)}</${tag}>
     <p class="meta">${esc(pubMeta(p))}</p>
@@ -109,19 +111,8 @@ const localNotice = () => (cloudMode ? '' : `<p class="mode-note">${icon('book')
 export async function home(main) {
   setTitle('');
   main.innerHTML = `
-  <section class="hero" aria-labelledby="hero-title">
-    <img class="hero__img" src="images/hero-magazine-coffee.jpg" alt="An open magazine beside a cup of black coffee and white tulips on a pale table" width="2200" height="1467" fetchpriority="high">
-    <div class="hero__copy">
-      <p class="kicker">PDFs, photos and video, set as flipbooks</p>
-      <h1 class="hero__title" id="hero-title">Print that turns <em>its own</em> pages.</h1>
-      <p class="hero__lede">Drop in a PDF, a stack of photos or a short video. Pagewright sets it as a flipbook with a real page curl, ready to read, share and embed.</p>
-      <div class="hero__actions">
-        <a class="btn btn--primary" href="#/upload">Publish</a>
-        <a class="text-link" href="#/explore">Browse the shelf</a>
-      </div>
-    </div>
-    <p class="hero__credit">Photo: <a href="https://unsplash.com/photos/top-view-of-opened-magazine-near-up-of-coffee-VFs2fZEVkXo" rel="noopener">freestocks</a> on Unsplash</p>
-  </section>
+${stageHtml()}
+${tryHtml()}
 
   <section class="section wrap" aria-labelledby="shelf-title">
     <div class="section__head">
@@ -146,28 +137,39 @@ export async function home(main) {
     </div>
   </section>
 
-  <section class="section">
-    <div class="closing wrap">
-      <div class="closing__copy">
-        ${cloudMode
-          ? `<h2>Anyone can read. Only you can edit.</h2>
-             <p>Sign in with your email and password, publish, and send the link to anyone. You can retitle or delete your publications at any time.</p>`
-          : `<h2>Your files stay yours.</h2>
-             <p>No account and no upload server. Publications you add are kept in this browser's storage until you delete them.</p>`}
+  <section class="finale" aria-labelledby="finale-title">
+    <div class="finale__copy">
+      <h2 id="finale-title">Put something worth turning on the shelf.</h2>
+      <div class="finale__actions">
         <a class="btn btn--primary" href="#/upload">Publish</a>
+        <a class="text-link" href="#/pricing">See pricing</a>
       </div>
-      <img src="images/open-book-chair.jpg" alt="A photo book lying open on an upholstered chair" width="1400" height="2100" loading="lazy" decoding="async">
     </div>
+    <img src="images/open-book-chair.jpg" alt="A photo book lying open on an upholstered chair" width="1400" height="2100" loading="lazy" decoding="async">
   </section>`;
+  const stopStage = mountStage(main);
+  const stopTry = mountTry(main);
+  fillShelf(main).catch((err) => {
+    console.error(err);
+    skel.clear(main);
+    const shelf = $('[data-shelf]', main);
+    if (shelf) { shelf.hidden = false; shelf.innerHTML = '<p>The shelf could not be loaded. Try reloading the page.</p>'; }
+  });
+  return () => { stopStage(); stopTry(); };
+}
+
+async function fillShelf(main) {
   const pubs = await getAllPubs();
   const shelf = $('[data-shelf]', main);
-  if (!shelf) return;
+  if (!shelf || !main.isConnected) return;
   skel.clear(main);
   shelf.hidden = false;
   skel.handoff(shelf);
-  shelf.innerHTML = pubs.slice(0, 3).map((p, i) => `
+  // Books before videos: this row is three covers of the same shape.
+  const picks = [...pubs].sort((x, y) => (x.kind === 'video') - (y.kind === 'video')).slice(0, 3);
+  shelf.innerHTML = picks.map((p) => `
     <a class="shelf__item" href="#/doc/${esc(p.id)}">
-      ${coverHtml(p, { eager: i === 0 })}
+      <div class="shelf__book">${coverHtml(p)}</div>
       <div>
         <p class="kicker">${esc(p.category)}</p>
         <h3>${esc(p.title)}</h3>
@@ -583,6 +585,7 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
   return {
     get items() { return sorter.items; },
     preparing: () => preparing,
+    add: addFiles,
     input,
     bar: (i) => $(`.sort-item[data-i="${i}"] .page-row__bar span`, root),
     bars: (show) => $$('.page-row__bar', root).forEach((b) => { b.hidden = !show; }),
@@ -675,6 +678,11 @@ export async function upload(main) {
     showError('');
   };
   main.addEventListener('pages-change', onPagesChange);
+  // Files tried out on the home page ("Publish this book"), kept through signing in.
+  if (main.isConnected) {
+    const waiting = takeFiles();
+    if (waiting.length) ed.add(waiting);
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
