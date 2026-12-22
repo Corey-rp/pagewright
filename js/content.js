@@ -114,7 +114,7 @@ const CASES = [
     slug: 'food', name: 'Menus and recipe books', img: 'images/samples/r1.jpg', w: 1200, h: 1583, alt: 'The cover of the Weeknight Table sample recipe book',
     lede: 'A menu or recipe collection that guests can flip through on their phone.',
     points: ['Pages read well on phones, one at a time.', 'Swap pages when the menu changes and keep the same link and QR code.', ['Link dishes to your booking or ordering page.', 'Starter'], 'Add a short video page from YouTube or Vimeo.'],
-    steps: ['Publish the menu as a PDF or photos.', 'Print the publication link on table cards.', 'Use Edit pages to replace pages when the menu changes.'],
+    steps: ['Publish the menu as a PDF or photos.', 'Print the publication link on table cards.', 'When the menu changes, use Replace the PDF. The printed code still works.'],
   },
   {
     slug: 'portfolios', name: 'Portfolios', img: 'images/open-book-chair.jpg', w: 1400, h: 2100, alt: 'A photo book lying open on an upholstered chair',
@@ -150,7 +150,7 @@ const CASES = [
     slug: 'events', name: 'Event programmes', img: 'images/cases/events.jpg', w: 1400, h: 1050, alt: 'A seated audience watching a speaker in a dim hall lit by strings of small lights',
     lede: 'A programme for the conference, concert or fair that is already on every phone in the room.',
     points: ['A QR code for tickets, posters and the front door.', 'Swap a page when the schedule changes, and the QR code still works.', ['Link sessions and sponsors to their own pages.', 'Starter'], ['See which sponsor links people opened.', 'Pro']],
-    steps: ['Publish the programme PDF.', 'Download the QR code and print it on tickets and signs.', 'Use Edit pages if a time or a speaker changes.'],
+    steps: ['Publish the programme PDF.', 'Download the QR code and print it on tickets and signs.', 'If a time or a speaker changes, use Replace the PDF. The printed code still works.'],
   },
   {
     slug: 'handbooks', name: 'Handbooks and training', img: 'images/cases/handbooks.jpg', w: 1400, h: 1050, alt: 'Three people at a white table in a training session, with laptops open',
@@ -326,6 +326,7 @@ const HELP = [
   ]],
   ['publishing', 'Publishing and editing', [
     ['edit-details', 'Changing the title, description or category', 'Open your Dashboard, find the publication and choose Edit. Changes show to readers straight away.'],
+    ['replace-pdf', 'Replacing the PDF with a new version', 'In your Dashboard choose Edit pages next to the publication, then Choose a PDF under Replace the PDF. You see what changes before you confirm. The link, QR code, embeds, statistics and comments stay the same, and links you added stay on the matching pages. Comes with Starter and above.'],
     ['edit-pages', 'Adding, removing or reordering pages', 'In your Dashboard choose Edit pages next to the publication. Drag pages into order, add new files or remove pages, then Save. The link and the statistics stay the same.'],
     ['pdf-text', 'Search, contents and links from a PDF', 'When you add a PDF, its text, contents list and links come along with the pages. Readers get Search and Read as text in the reader, and Contents if the PDF has bookmarks. Links need Starter or above. For a book you published before, choose Edit pages in your Dashboard, then Bring in. A scanned PDF has no text to bring.'],
     ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4. If your connection drops during a large upload, keep the page open and it carries on by itself.`],
@@ -420,6 +421,7 @@ const GO = {
   'file-types': ['Start publishing', '#/upload'],
   username: ['Open Profile settings', '#/settings'],
   'edit-details': ['Open your Dashboard', '#/dashboard'],
+  'replace-pdf': ['Open your Dashboard', '#/dashboard'],
   'edit-pages': ['Open your Dashboard', '#/dashboard'],
   delete: ['Open your Dashboard', '#/dashboard'],
   'pdf-text': ['Open your Dashboard', '#/dashboard'],
@@ -680,7 +682,7 @@ const LEGAL_PAGES = {
         '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
       ]],
       ['h', 'What stays on your device'],
-      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid, accessibility settings) in local storage, and a key for each password-protected publication you have opened.'],
+      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid, accessibility settings) in local storage, a key for each password-protected publication you have opened, and, if you publish, the names of replaced files that are still to be deleted.'],
       ['p', 'Pagewright sets no advertising or tracking cookies.'],
       ['p', 'Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
       ['h', 'Why we use it'],
@@ -727,6 +729,31 @@ const LEGAL_PAGES = {
       ['p', 'Refunds come out of the sale: the publisher\'s share is reversed, and Pagewright\'s fee is returned to the buyer as well. A card dispute (chargeback) ends the buyer\'s access to the publication, and Stripe\'s dispute fee may be passed on to the publisher.'],
     ],
   },
+  credits: {
+    title: 'Image credits',
+    lede: 'The people behind the pictures on this site.',
+    body: () => [
+      ['h', 'Site photos'],
+      ['ul', [
+        '<a href="https://unsplash.com/photos/top-view-of-opened-magazine-near-up-of-coffee-VFs2fZEVkXo" rel="noopener">Magazine and coffee</a> by <a href="https://unsplash.com/@freestocks" rel="noopener">freestocks</a>',
+        '<a href="https://unsplash.com/photos/open-magazine-with-colorful-illustrations-on-table-acI9QaH9yZE" rel="noopener">Open magazine on a table</a> by <a href="https://unsplash.com/@esraafsar" rel="noopener">Esra Afşar</a>',
+        '<a href="https://unsplash.com/photos/open-book-with-images-resting-on-a-chair-e2rq-DTNW-M" rel="noopener">Open book on a chair</a> by <a href="https://unsplash.com/@_katishna_" rel="noopener">Katya Azimova</a>',
+      ]],
+      ['h', 'Use case photos'],
+      ['ul', [
+        '<a href="https://unsplash.com/photos/bar-and-pie-charts-on-a-document-q21XvpB7uQU" rel="noopener">Cht Gsml</a>',
+        '<a href="https://unsplash.com/photos/a-table-with-a-tablet-sitting-on-top-of-it-HbOFF6J4IUA" rel="noopener">Jakub Żerdzicki</a>',
+        '<a href="https://unsplash.com/photos/speaker-addressing-a-large-audience-in-a-dimly-lit-hall-pzwF2j9aYxk" rel="noopener">AMONWAT DUMKRUT</a>',
+        '<a href="https://unsplash.com/photos/a-group-of-men-sitting-at-a-table-with-laptops-O5XSoGuKrXw" rel="noopener">Jeremy</a>',
+        '<a href="https://unsplash.com/photos/black-and-silver-slr-camera-on-table-duQ1ulzTJbM" rel="noopener">Chris Lawton</a>',
+        '<a href="https://unsplash.com/photos/opened-wedding-book-KueEPH3KJVU" rel="noopener">Mockaroon</a>',
+      ]],
+      ['h', 'Sample publications'],
+      ['p', 'Kiln &amp; Clay on the home page: Taylor Heery, khloe arledge, Suzanne Boureau, Vladimir Gladkov, Raymond Petrik, Ionela Mat, Katja Vogt, Nigel Hoare and Pew Nguyen.'],
+      ['p', 'Night Garden is illustrated with AI-made images. The other samples name their photographers on their own page.'],
+      ['p', 'All photos come from <a href="https://unsplash.com" rel="noopener">Unsplash</a>.'],
+    ],
+  },
 };
 
 export function legal(main, which) {
@@ -739,16 +766,16 @@ export function legal(main, which) {
   main.innerHTML = `
   <div class="wrap content">
     <article class="article legal">
-      <p class="kicker">Legal</p>
+      <p class="kicker">${which === 'credits' ? 'Thank you' : 'Legal'}</p>
       <h1>${page.title}</h1>
       <p class="legal__lede">${page.lede}</p>
-      <p class="meta">Last updated ${LEGAL.updated}</p>
+      ${which === 'credits' ? '' : `<p class="meta">Last updated ${LEGAL.updated}</p>`}
       <details class="legal-nav" ${matchMedia('(min-width: 961px)').matches ? 'open' : ''}>
         <summary>On this page</summary>
         <ul>${parts.map((x, i) => `<li><a href="#/${which}" data-part="${i}">${x.title}</a></li>`).join('')}</ul>
       </details>
       ${parts.map((x, i) => `<section aria-labelledby="part-${i}"><h2 id="part-${i}" tabindex="-1">${x.title}</h2>${x.body.map(block).join('')}</section>`).join('')}
-      <nav class="article__more" aria-label="Other policies"><p class="kicker">Also read</p>
+      <nav class="article__more" aria-label="More pages"><p class="kicker">Also read</p>
         <ul>${Object.entries(LEGAL_PAGES).filter(([k]) => k !== which).map(([k, p]) => `<li><a href="#/${k}">${p.title}</a></li>`).join('')}</ul></nav>
     </article>
   </div>`;

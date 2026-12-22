@@ -108,15 +108,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .site-nav a[aria-current="page"]:not(.btn) { border-bottom-color: var(--red); }
 
 .site-footer { border-top: 1px solid var(--ink); margin-top: clamp(64px, 10vw, 120px); padding: 48px 0 40px; font-size: .9rem; color: var(--ink-2); }
-.site-footer__inner { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin-inline: auto; display: grid; gap: 36px 48px; grid-template-columns: 1.6fr .7fr .7fr 1fr; }
+.site-footer__inner { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin-inline: auto; display: grid; gap: 36px 48px; grid-template-columns: 2fr .8fr .8fr; }
 .site-footer__brand p:last-child { margin-top: 10px; max-width: 34ch; }
 .wordmark--footer { color: var(--ink); }
 .footer-heading { font: 600 .75rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); margin-bottom: 14px; }
 .site-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.site-footer details summary { cursor: pointer; color: var(--ink-2); padding: 2px 0; }
-.site-footer details summary:hover { color: var(--red); }
-.site-footer details[open] summary { margin-bottom: 12px; }
-.footer-small { margin-top: 12px; font-size: .8rem; color: var(--muted); }
 .site-footer__legal { grid-column: 1 / -1; font-size: .8rem; color: var(--muted); }
 
 body.is-reader .site-header, body.is-reader .site-footer, body.is-embed .site-header, body.is-embed .site-footer { display: none; }
@@ -478,7 +474,7 @@ html[data-motion="reduce"] .more-menu summary .icon { transition: none; }
 /* ---------- responsive ---------- */
 @media (max-width: 960px) {
   .site-footer__inner { grid-template-columns: 1fr 1fr; }
-  .site-footer__brand, .site-footer__credits { grid-column: 1 / -1; }
+  .site-footer__brand { grid-column: 1 / -1; }
   .how, .doc, .upload { grid-template-columns: 1fr; }
   .how__img { aspect-ratio: 16 / 10; }
   .doc__cover { position: static; }
@@ -1958,8 +1954,28 @@ html[data-motion="reduce"] :is(.help-q::details-content, .help-go .icon) { trans
 .reader-text .text-link { padding: 0; border-width: 0 0 2px; background: none; font: inherit; color: var(--ink); cursor: pointer; }
 .pdf-found { margin: 14px 0 0; padding: 12px 14px; border-left: 3px solid var(--red); background: var(--paper-2); font-size: .95rem; }
 .pdf-found[hidden] { display: none; }
-.pdf-import { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 28px 0; padding: 16px 18px; border: 1px solid var(--rule); border-radius: 2px; }
+.pdf-import { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 28px 0; padding: 18px 20px; border: 1px solid var(--rule); border-radius: 2px; }
 .pdf-import p { margin: 0; max-width: 60ch; }
+/* Replace the PDF (js/replacepdf.js) */
+.swap { margin: 28px 0; padding: 18px 20px; border: 1px solid var(--rule); border-radius: 2px; }
+.swap__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; }
+.swap__head > div { flex: 1 1 320px; }
+.swap h2 { font-size: 1.35rem; margin: 0 0 6px; }
+.swap__head p { margin: 0; max-width: 60ch; }
+.swap__which { margin-top: 14px; max-width: 280px; }
+.swap > .meta, .swap > .form-error { margin: 14px 0 0; }
+.swap__ready { display: grid; grid-template-columns: auto 1fr; gap: 24px 32px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--rule); }
+.swap__ready[hidden] { display: none; }
+.swap__covers { display: flex; gap: 16px; align-items: flex-end; }
+.swap__covers figure { margin: 0; width: 128px; }
+.swap__covers img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); }
+.swap__covers figcaption { margin-top: 8px; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.swap__what h3 { margin: 0 0 10px; font-size: 1.1rem; overflow-wrap: anywhere; }
+.swap__what h3:focus { outline: none; }
+.swap__what ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; max-width: 62ch; }
+.swap__what .progress { margin-top: 18px; }
+.swap__what .gate__actions { margin-top: 20px; }
+@media (max-width: 640px) { .swap__ready { grid-template-columns: 1fr; } .swap .swap__head > .btn { width: 100%; } }
 @media (max-width: 760px) { .reader-text { top: calc(52px + env(safe-area-inset-top, 0px)); } }
 
 /* ---------- password-protected books (0020) ---------- */

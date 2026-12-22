@@ -28,6 +28,8 @@ export const PLAN_FEATURES = [
     { label: 'Link pages: YouTube, Vimeo, Instagram, TikTok, X, Spotify, SoundCloud', ...ALL },
     // js/views.js editPages(), js/sorter.js
     { label: 'Page editor: reorder, add and remove pages', ...ALL },
+    // js/replacepdf.js: offered in the browser from Starter up
+    { label: 'Replace the PDF, keep the link', free: false, starter: true, pro: true, team: true, card: 'Replace the PDF and keep the link', fresh: true },
     // js/config.js fileLimitMb(); 0024_bigger_files.sql
     { label: 'Largest file', free: mb('free'), starter: mb('starter'), pro: mb('pro'), team: mb('team'), card: (v) => (v === mb('free') ? '' : `Files up to ${v}`) },
   ] },

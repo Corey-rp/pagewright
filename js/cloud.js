@@ -6,6 +6,7 @@ import { uploadInPieces, uploadWhole, stopped, PIECE } from './bigupload.js';
 import { extFor, makeCover } from './media.js';
 import { openPdf } from './pdf.js';
 import { readPage, pageHeadings, placeLinks, splitRunTogether } from './pdftext.js';
+import { brokenPdfs, planSwap } from './bookpdf.js';
 import { toast } from './ui.js';
 
 let client = null;
@@ -965,6 +966,43 @@ export async function importFromPdf(pub, onProgress) {
   return sum;
 }
 
+/** The links in the stored PDF behind these pages: Map(row id -> links), or null when it cannot be read. */
+async function storedPdfLinks(pub, rows) {
+  const docs = [...new Set(rows.map((r) => r.original_path))];
+  if (docs.some((d) => !d)) return null;
+  try {
+    const urls = isLocked(pub) ? await signPaths(docs) : null;
+    const out = new Map();
+    for (const path of docs) {
+      const res = await fetch(urls ? urls.get(path) : publicUrl(path));
+      if (!res.ok) throw new Error(`The stored PDF could not be opened (${res.status}).`);
+      const { pdf, task } = await openPdf({ data: new Uint8Array(await res.arrayBuffer()) });
+      try {
+        for (const r of rows.filter((x) => x.original_path === path && x.original_page < pdf.numPages)) out.set(r.id, (await readPage(pdf, r.original_page)).links);
+      } finally { task.destroy(); }
+    }
+    return out;
+  } catch (err) { console.warn('Could not read the links of the old PDF', err); return null; }
+}
+
+/**
+ * Plans the replacement of the pages at `at` (js/bookpdf.js pdfParts) by `fresh`, the pages of a new
+ * PDF. Saves nothing. Pass the result to savePages() as `swap`, with its `items` as the pages.
+ */
+export async function planPdfSwap(pub, items, at, fresh) {
+  await init();
+  if (!session || !(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can edit these pages.');
+  // The links as they are now: they may have been changed in the link editor since this page was opened.
+  const current = await allPageRows(pub.id, 'id, idx, links');
+  const now = new Map(current.map((r) => [r.id, r.links]));
+  if (now.size !== items.length || items.some((p) => !now.has(p.existing.row.id))) throw new Error('These pages were changed somewhere else. Reload this page and try again.');
+  items.forEach((p) => { p.existing.row.links = now.get(p.existing.row.id) || []; });
+  const rows = at.map((i) => items[i].existing.row);
+  const pdfLinks = rows.some((r) => r.links?.length) ? await storedPdfLinks(pub, rows) : null;
+  const texts = new Map([...await getPageTexts(pub, true)].map(([path, t]) => [path, t.body]));
+  return { ...planSwap({ items, at, fresh, texts, pdfLinks }), seen: new Set(items.map((p) => p.existing.row.id)) };
+}
+
 /** Statistics for the signed-in publisher: all publications, or one (pubId). */
 export async function getStats(pubId = null, days = 30) {
   await init();
@@ -991,8 +1029,7 @@ export async function addView(id) {
 /** Every page row of `pub` for the page editor: { items, revoke }. */
 export async function getEditablePages(pub) {
   await init();
-  const { data, error } = await client.from('pages').select('*').eq('publication_id', pub.id).order('idx');
-  if (error) throw error;
+  const data = await allPageRows(pub.id);
   const thumbOf = (r) => r.thumb_path || r.poster_path || (r.type === 'image' ? r.path : '');
   let url = publicUrl;
   if (isLocked(pub)) {
@@ -1009,7 +1046,102 @@ export async function getEditablePages(pub) {
       : Number.isInteger(r.original_page) ? `PDF page ${r.original_page + 1}`
       : 'Photo',
   }));
-  return { items, revoke() {} };
+  // Files an earlier save could not delete.
+  return { items, revoke() {}, left: await clearLeftOver(pub).catch(() => 0) };
+}
+
+const FILES = ['path', 'thumb_path', 'poster_path', 'original_path'];
+
+// Files a save may leave without a use. They are written down before the old rows go, and forgotten
+// once deleted, so that a failed step or a closed tab leaves nothing behind for good: the next save,
+// or opening Edit pages again, deletes them.
+const leftKey = (id) => `pw:left:${id}`;
+const leftHere = new Map(); // when the browser does not let us store anything
+function leftOver(id) {
+  try { return JSON.parse(localStorage.getItem(leftKey(id))) || leftHere.get(id) || []; } catch { return leftHere.get(id) || []; }
+}
+function setLeftOver(id, paths) {
+  if (paths.length) leftHere.set(id, paths); else leftHere.delete(id);
+  try { if (paths.length) localStorage.setItem(leftKey(id), JSON.stringify(paths)); else localStorage.removeItem(leftKey(id)); } catch { /* kept above */ }
+}
+
+/**
+ * Deletes the left-over files of `pub` that nothing uses. Returns how many could not be deleted.
+ * `mine`: the files of the save that just finished; the ones still in use are then forgotten too.
+ * When Edit pages opens they stay on the list, since a save in another tab may still need it.
+ */
+async function clearLeftOver(pub, mine = null) {
+  const paths = [...new Set([...leftOver(pub.id), ...(mine || [])])];
+  if (!paths.length) return 0;
+  const [rows, { data: book, error }] = await Promise.all([
+    allPageRows(pub.id, FILES.join(', ')),
+    client.from('publications').select('cover_path, original_path').eq('id', pub.id).single(),
+  ]).catch((err) => [null, { error: err }]);
+  // Without a sure answer about what is in use, nothing is deleted.
+  if (error || !rows?.length || !session) return paths.length;
+  const used = new Set([book.cover_path, book.original_path, ...rows.flatMap((r) => FILES.map((f) => r[f]))]);
+  let stale = paths.filter((f) => !used.has(f));
+  const here = bucketOf(pub);
+  let failed = 0;
+  // The other bucket too: the book may have been made private or public in the meantime.
+  for (const name of [here, here === PRIVATE_BUCKET ? SUPABASE_BUCKET : PRIVATE_BUCKET]) {
+    const missing = [];
+    failed = 0;
+    for (const part of inParts(stale, 200)) {
+      const gone = await removeFiles(name, part);
+      if (!gone) failed += part.length;
+      missing.push(...part.filter((f) => !gone?.has(f)));
+    }
+    stale = missing;
+    if (failed || !stale.length) break;
+  }
+  setLeftOver(pub.id, [...(failed ? stale : []), ...(mine ? [] : paths.filter((f) => used.has(f)))]);
+  return failed;
+}
+
+/** Removes files, trying three times. Returns the paths that were there and are gone, or null. */
+async function removeFiles(bucketName, paths) {
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((done) => { setTimeout(done, 500 * i); });
+    const { data, error } = await client.storage.from(bucketName).remove(paths);
+    if (!error) return new Set((data || []).map((f) => f.name));
+    console.warn('Could not delete unused files', error);
+  }
+  return null;
+}
+
+const inParts = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/** Every page row of a book, in order. The server sends 1000 at most, so a longer book takes more requests. */
+async function allPageRows(pubId, cols = '*') {
+  const rows = [];
+  for (;;) {
+    const { data, count, error } = await client.from('pages').select(cols, { count: 'exact' }).eq('publication_id', pubId).order('idx').range(rows.length, rows.length + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (rows.length >= (count || 0)) return rows;
+    if (!data.length) throw new Error('These pages were changed somewhere else. Reload this page and try again.');
+  }
+}
+
+const pageCounts = new Map(); // storage path -> number of pages; a stored file never changes
+/** How many pages the stored PDFs behind these page rows really have: Map(path -> number). */
+export async function storedPdfCounts(pub, rows) {
+  await init();
+  const docs = [...new Set(rows.filter((r) => r.type === 'image' && r.original_path && Number.isInteger(r.original_page)).map((r) => r.original_path))].filter((d) => !pageCounts.has(d));
+  if (docs.length) {
+    try {
+      const urls = isLocked(pub) ? await signPaths(docs) : null;
+      await Promise.all(docs.map(async (path) => {
+        // Reads the end of the file only, where the browser and the server allow it.
+        const open = openPdf({ url: urls ? urls.get(path) : publicUrl(path), disableAutoFetch: true, disableStream: true });
+        open.then(({ task }) => task.destroy()).catch(() => {});
+        const { pdf } = await Promise.race([open, new Promise((_, no) => { setTimeout(() => no(new Error('Took too long')), 20000); })]);
+        pageCounts.set(path, pdf.numPages);
+      }));
+    } catch (err) { console.warn('Could not count the pages of the stored PDF', err); } // then it is judged by its rows
+  }
+  return new Map(pageCounts);
 }
 
 /**
@@ -1017,9 +1149,12 @@ export async function getEditablePages(pub) {
  * new page rows are inserted in a fresh idx range and only then are the old rows deleted by id,
  * so a failure never leaves the book empty; then cover_path and page_count follow the new
  * first page (its display image, or a video's poster; a link page gets a drawn cover). Storage
- * objects only used by removed pages are deleted last (a source PDF still used stays).
+ * objects nothing uses any more are deleted last, and so is a PDF that lost a page (js/bookpdf.js).
+ *   swap: from planPdfSwap(), when a new PDF takes the place of pages.
+ * Returns how many old files could not be deleted yet. An error with `partial` came after the new
+ * pages were written: the same call must be made again to finish.
  */
-export async function savePages(pub, items, onProgress) {
+export async function savePages(pub, items, onProgress, swap = null) {
   await init();
   if (!session) throw new Error('Sign in to edit pages.');
   if (!(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can edit these pages.');
@@ -1027,11 +1162,16 @@ export async function savePages(pub, items, onProgress) {
   const bucket = client.storage.from(bucketName);
   const folder = `${pub.owner}/${pub.id}`;
   const tag = Date.now().toString(36);
-  const [{ data: oldRows, error: e1 }, { data: pubRow, error: e2 }] = await Promise.all([
-    client.from('pages').select('*').eq('publication_id', pub.id).order('idx'),
+  const [oldRows, { data: pubRow, error: pubErr }] = await Promise.all([
+    allPageRows(pub.id),
     client.from('publications').select('cover_path, original_path').eq('id', pub.id).single(),
   ]);
-  if (e1 || e2) throw e1 || e2;
+  if (pubErr) throw pubErr;
+  const changed = () => new Error('These pages were changed somewhere else. Reload this page and try again.');
+  // A replacement was planned for the pages as they were: never delete pages added since.
+  if (swap && oldRows.some((r) => !swap.seen.has(r.id))) throw changed();
+  const broken = brokenPdfs(items, oldRows, await storedPdfCounts(pub, oldRows));
+  const origOf = (p) => (p.orig?.blob && !broken.has(p.orig.blob) ? p.orig : null);
   const cols = new Set(Object.keys(oldRows[0] || { publication_id: 1, idx: 1, type: 1, path: 1, thumb_path: 1, poster_path: 1, width: 1, height: 1, duration_s: 1 }));
   cols.delete('id');
   if (items.some((p) => p.type === 'embed') && !cols.has('embed_provider') && oldRows.length) {
@@ -1050,8 +1190,8 @@ export async function savePages(pub, items, onProgress) {
     add('path', `p-${k}.${p.ext}`, p.blob, p.mime);
     if (p.thumb) add('thumb_path', `t-${k}.${extFor(p.thumb)}`, p.thumb);
     if (p.poster) add('poster_path', `poster-${k}.${extFor(p.poster)}`, p.poster);
-    const o = p.orig;
-    if (o?.blob) {
+    const o = origOf(p);
+    if (o) {
       if (o.blob === p.blob) r.original_path = r.path;
       else if (origPath.has(o.blob)) r.original_path = origPath.get(o.blob);
       else { add('original_path', o.mime === 'application/pdf' ? `src-${k}.pdf` : `o-${k}.${o.ext}`, o.blob, o.mime); origPath.set(o.blob, r.original_path); }
@@ -1075,8 +1215,11 @@ export async function savePages(pub, items, onProgress) {
   onProgress?.({ overall: 0.85, text: 'Saving the page order' });
   const pick = (r) => Object.fromEntries([...cols].map((c) => [c, r[c] ?? (c === 'links' ? [] : null)]));
   const rows = items.map((p, i) => {
-    if (p.existing) return pick({ ...p.existing.row, idx: i });
-    const o = p.orig;
+    if (p.existing) {
+      const noPdf = broken.has(p.existing.row.original_path) ? { original_path: null, original_page: null, original_width: null, original_height: null } : {};
+      return pick({ ...p.existing.row, ...noPdf, idx: i });
+    }
+    const o = origOf(p);
     return pick({
       publication_id: pub.id, idx: i, type: p.type,
       width: p.width ? Math.round(p.width) : null, height: p.height ? Math.round(p.height) : null,
@@ -1103,64 +1246,82 @@ export async function savePages(pub, items, onProgress) {
   const newAt = new Map(items.flatMap((p, i) => (p.existing ? [[p.existing.row.id, i]] : [])));
   let placed = placeLinks(items.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
   if (planFor(pub.teamId) !== 'free') placed = await withoutBad(placed);
-  if (items.some((p) => p.existing && !oldAt.has(p.existing.row.id))) {
-    throw new Error('These pages were changed somewhere else. Reload this page and try again.');
-  }
+  // A page that a new version took the place of lives on in that version.
+  swap?.moved.forEach((page, id) => { if (items.includes(page)) newAt.set(id, items.indexOf(page)); });
+  if (items.some((p) => p.existing && !oldAt.has(p.existing.row.id))) throw changed();
+  const follow = (links, order) => links.flatMap((a) => {
+    if (!a.page) return [a];
+    const at = newAt.get(order[a.page - 1]); // undefined when that page was removed
+    return at === undefined ? [] : [{ ...a, page: at + 1 }];
+  });
   const linksOf = (p, i) => {
-    if (!p.existing) return planFor(pub.teamId) === 'free' ? [] : placed[i];
-    return (oldAt.get(p.existing.row.id)?.links || []).flatMap((a) => {
-      if (!a.page) return [a];
-      const at = newAt.get(oldRows[a.page - 1]?.id); // undefined when that page was removed
-      return at === undefined ? [] : [{ ...a, page: at + 1 }];
-    });
+    if (p.existing) return follow(oldAt.get(p.existing.row.id)?.links || [], oldRows.map((r) => r.id));
+    if (planFor(pub.teamId) === 'free') return [];
+    return [...placed[i], ...follow(swap?.carry.get(p) || [], swap?.order || [])].slice(0, 30); // 30: 0010_page_links.sql
   };
   const newRows = rows.map(({ id: _id, ...r }, i) => ({ ...r, idx: base + r.idx, ...(cols.has('links') ? { links: linksOf(items[i], i) } : {}) }));
+
+  // The file offered as "Original file" stays while the pages that came from it do (a PDF no page
+  // came from is an old version). A book that is now one new PDF offers that one, as a newly
+  // published book would.
+  const keptIds = new Set(items.filter((p) => p.existing).map((p) => p.existing.row.id)); // old rows still in the book
+  const own = pubRow.original_path;
+  const ofOwn = oldRows.filter((r) => own && (r.path === own || r.original_path === own));
+  const ownStays = own && !broken.has(own) && (ofOwn.length || !/\.pdf$/i.test(own)) && (ofOwn.length ? ofOwn : oldRows).every((r) => keptIds.has(r.id));
+  const onePdf = items.every((p) => !p.existing && p.pdf && p.pdf.doc === items[0].pdf.doc);
+  const original = ownStays ? own : (onePdf && rows[0].original_path) || null;
+  const offer = (path) => client.from('publications').update({ original_path: path }).eq('id', pub.id);
+  const before = [...new Set([...leftOver(pub.id), own, pubRow.cover_path, ...oldRows.flatMap((r) => FILES.map((f) => r[f]))])].filter(Boolean);
+  setLeftOver(pub.id, before);
+  // Taken off the book first: whatever fails below, readers are not offered the old PDF.
+  if (own && !ownStays) {
+    const { error } = await offer(null);
+    if (error) {
+      if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
+      throw error;
+    }
+  }
   let { data: saved, error: insErr } = await client.from('pages').insert(newRows).select('*');
   if (insErr?.hint === 'pagewright_plan') {
     // A plan without links keeps the ones it has, exactly as they are, but cannot change them.
     ({ data: saved, error: insErr } = await client.from('pages').insert(newRows.map((r, i) => ({ ...r, links: oldAt.get(items[i].existing?.row.id)?.links || [] }))).select('*'));
   }
   if (insErr) {
+    if (own && !ownStays) await offer(own); // nothing changed after all
     if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
     throw insErr;
   }
-  const oldIds = oldRows.map((r) => r.id).filter(Boolean);
-  if (oldIds.length) {
-    const { error: delErr } = await client.from('pages').delete().in('id', oldIds);
-    if (delErr) throw new Error(`The new page order was saved, but the old pages could not be removed, so they may show twice. Press Save again. (${delErr.message})`);
-  }
-  // The old rows are gone. If a later step fails, Save can be pressed again from the same editor,
-  // so its pages must point at the rows that exist now.
-  const savedAt = new Map((saved || []).map((r) => [r.idx, r]));
-  items.forEach((p, i) => { if (p.existing && savedAt.has(newRows[i].idx)) p.existing.row = savedAt.get(newRows[i].idx); });
+  try {
+    // Known to the plan, so that pressing the button again after a failure below still works.
+    if (swap) (saved || []).forEach((r) => { swap.seen.add(r.id); const p = items[r.idx - base]; if (p && !p.existing) swap.moved.set(r.id, p); });
+    // Before the old rows go, so that a failure there does not leave the new pages without text.
+    await keepPageTexts(pub.id, items.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
+    const oldIds = oldRows.map((r) => r.id).filter(Boolean);
+    for (const part of inParts(oldIds, 100)) { // the ids are in the address, which has a largest length
+      const { error: delErr } = await client.from('pages').delete().in('id', part);
+      if (delErr) throw new Error(`The new ${swap ? 'pages were' : 'page order was'} saved, but the old pages could not be removed, so both may show. Press ${swap ? 'Replace the PDF' : 'Save pages'} again. (${delErr.message})`);
+    }
+    // The old rows are gone. If a later step fails, Save can be pressed again from the same editor,
+    // so its pages must point at the rows that exist now.
+    const savedAt = new Map((saved || []).map((r) => [r.idx, r]));
+    items.forEach((p, i) => { if (p.existing && savedAt.has(newRows[i].idx)) p.existing.row = savedAt.get(newRows[i].idx); });
 
-  await keepPageTexts(pub.id, items.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
+    // 3. Cover and page count follow the first page.
+    onProgress?.({ overall: 0.92, text: 'Updating the cover' });
+    const r0 = rows[0];
+    let coverPath = r0.type === 'image' ? r0.path : r0.type === 'video' ? (r0.poster_path || r0.thumb_path) : null;
+    if (!coverPath) {
+      const blob = await makeCover(items[0].existing ? { type: r0.type, embed: items[0].embed } : items[0]);
+      if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type, { bucketName }); }
+    }
+    const { error: upErr } = await client.from('publications').update({ page_count: rows.length, original_path: original, ...(coverPath ? { cover_path: coverPath } : {}) }).eq('id', pub.id);
+    if (upErr) throw upErr;
 
-  // 3. Cover and page count follow the first page.
-  onProgress?.({ overall: 0.92, text: 'Updating the cover' });
-  const r0 = rows[0];
-  let coverPath = r0.type === 'image' ? r0.path : r0.type === 'video' ? (r0.poster_path || r0.thumb_path) : null;
-  if (!coverPath) {
-    const blob = await makeCover(items[0].existing ? { type: r0.type, embed: items[0].embed } : items[0]);
-    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type, { bucketName }); }
-  }
-  const { error: upErr } = await client.from('publications').update({ page_count: rows.length, ...(coverPath ? { cover_path: coverPath } : {}) }).eq('id', pub.id);
-  if (upErr) throw upErr;
-
-  // 4. Delete objects that no page (and not the publication) uses any more.
-  const FILES = ['path', 'thumb_path', 'poster_path', 'original_path'];
-  const used = new Set([pubRow.original_path, coverPath || pubRow.cover_path]);
-  rows.forEach((r) => FILES.forEach((f) => r[f] && used.add(r[f])));
-  const keptIds = new Set(items.filter((p) => p.existing).map((p) => p.existing.row.id));
-  const stale = new Set();
-  oldRows.filter((r) => !keptIds.has(r.id)).forEach((r) => FILES.forEach((f) => r[f] && !used.has(r[f]) && stale.add(r[f])));
-  if (coverPath && pubRow.cover_path && !used.has(pubRow.cover_path)) stale.add(pubRow.cover_path);
-  if (pubRow.cover_path && !used.has(pubRow.cover_path)) stale.add(pubRow.cover_path);
-  if (stale.size) {
-    const { error } = await bucket.remove([...stale]);
-    if (error) console.warn('Could not delete unused files', error);
-  }
-  onProgress?.({ overall: 1, text: 'Saved' });
+    // 4. Delete objects that no page (and not the publication) uses any more.
+    const left = await clearLeftOver(pub, before);
+    onProgress?.({ overall: 1, text: 'Saved' });
+    return left;
+  } catch (err) { err.partial = true; throw err; }
 }
 
 // ------------------------------------------------------------------ publishing
@@ -1250,6 +1411,10 @@ export async function publish(meta, pages, cover, original, onProgress) {
     uid = t.owner;
     teamId = t.team_id;
   }
+  // A PDF that lost pages in the page list is not stored: they are still inside it (js/bookpdf.js).
+  const broken = brokenPdfs(pages);
+  pages = pages.map((p) => (broken.has(p.orig?.blob) ? { ...p, orig: null } : p));
+  if (broken.has(original?.blob)) original = null;
   const id = crypto.randomUUID();
   const folder = `${uid}/${id}`;
   const pad = (i) => String(i + 1).padStart(4, '0');

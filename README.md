@@ -9,7 +9,7 @@ It runs in one of two modes, set in `js/config.js`:
 
 ## Features
 
-- **Home**: photo-led hero, a shelf of featured publications, a "how it works" section, and photo credits in the footer.
+- **Home**: photo-led hero, a shelf of featured publications, a "how it works" section.
 - **Explore** (`#/explore`): published cloud publications (newest first), local uploads and the bundled samples, with search over titles and descriptions, and category chips.
 - **Publish** (`#/upload`, sign-in required in cloud mode): add several files at once, of mixed types: PDF, JPEG, PNG, WebP, GIF, AVIF, MP4, WebM and MOV. HEIC photos get a "convert to JPEG first" message. In the browser, each PDF page becomes a WebP image (2000px long edge, quality 0.85) with a 360px thumbnail. Photos are resized to the same limits; small GIFs are kept as they are so they still animate. Videos are uploaded unchanged, with a poster frame and the duration read in the browser. The original of every page is kept too: each photo file as uploaded (with its size), and each source PDF once, with every page pointing at its page in it. Files above `MAX_FILE_BYTES` keep only the 2000px copy, and the upload list says so. Reorder pages by dragging, or with the up and down buttons (keyboard accessible). A single video can be published as a **standalone video** or as a one-page flipbook. Uploads show progress for each page and overall. In cloud mode the row is created as a draft, the files are uploaded, then it is marked published. If anything fails, the uploaded files and the draft are removed. Files can be up to 50 MB on Free, 100 MB on Starter and 250 MB on Pro and Team (`PLAN_FILE_MB` in `js/config.js`, enforced by `0024_bigger_files.sql`). An upload carries on after a dropped connection.
 - **Publication page** (`#/doc/:id`): cover, title, publisher (linking to their profile in cloud mode), date, page count, views, description, Read or Watch, Download (if allowed; owners always can): a dialog that builds a PDF of the book in the browser with pdf-lib, in a **vertical** layout (one page per sheet) or a **horizontal** one (facing pages side by side, the cover alone first). PDF-derived pages are embedded as vector pages from the source PDF, photos at their original resolution, and video pages as their poster with a "Video: watch online" link. The original PDF or video file is offered there too, Edit and Delete for the owner, and a share panel with a copy link, iframe embed code and X / Facebook / LinkedIn / email links. Cloud views are counted in the database, once per browser session per publication.
@@ -21,6 +21,8 @@ It runs in one of two modes, set in `js/config.js`:
 - **Pinned comments** (cloud mode): in the reader, **Pin a comment** lets a signed-in reader click a spot on an image page and leave a comment there. Pins show as small markers that turn with the page, follow zoom and work in vertical mode; the comment list links straight to each pin. Needs `supabase/migrations/0005_comment_pins.sql`.
 - **Media pages**: flipbook pages can be images or videos. A video page shows its poster with a play button and plays inline with controls. It pauses when the page turns away. Presses on the video never start a page turn. The video source loads only when the page is near the one you are on.
 - **Standalone videos** (kind `video`): `#/read/:id` and `#/embed/:id` show a clean player in the same chrome.
+- **Replace the PDF** (cloud mode, Starter and up, `js/replacepdf.js`): on `#/edit/:id`, a new version of the PDF takes the place of the old pages. The address stays, and links drawn by hand follow their page.
+- **Source PDFs** (`js/bookpdf.js`): a PDF is stored only while every one of its pages is in the book. When a page is removed or replaced, the PDF is deleted, because readers could still download that page from it. The page images stay.
 - **Embed** (`#/embed/:id`): the reader with minimal chrome, for iframes.
 - Works at phone and desktop widths. It uses semantic landmarks, visible focus styles and labelled icon buttons. With `prefers-reduced-motion`, page turns are faster and other animations are switched off.
 
@@ -106,7 +108,9 @@ tools/            offline scripts used to build the samples
   - Weeknight Table: Kevin McCutcheon, Jason Briscoe, Katie Smith, Alyson McPhee, Gaelle Marcel, Jimmy Dean, Soroush Karimi.
   - Low Tide Pottery: Mediamodifier, Aleksandra Dementeva, Samantha Ram, Adam Rasheed, Nong, Shuang Yin, Sebastian Schuster.
 
-  Links to each photo are in `tools/photos.json`, in the site footer and on each publication page.
+  - Use cases and Kiln & Clay: see the Image credits page (`#/credits`, in `js/content.js`).
+
+  Links to each photo are in `tools/photos.json`, on the Image credits page and on each publication page.
 - All sample text, publishers and businesses are fictional and original to this project.
 
 ## Testing database changes

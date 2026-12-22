@@ -79,9 +79,15 @@ export async function getEditablePages(pub) {
   return store.getEditablePages(pub);
 }
 
+/** The real number of pages of the stored PDFs behind these page rows: Map(path -> number). */
+export async function storedPdfCounts(pub, rows) { return pub.source === 'cloud' ? (await cloud()).storedPdfCounts(pub, rows) : new Map(); }
+
+/** Plans "Replace the PDF" (cloud books): what changes, and what savePages() needs as `swap`. */
+export async function planPdfSwap(pub, items, at, fresh) { return (await cloud()).planPdfSwap(pub, items, at, fresh); }
+
 /** Saves a new page order (kept, removed and added pages) and updates the cover and page count. */
-export async function savePages(pub, items, onProgress) {
-  if (pub.source === 'cloud') return (await cloud()).savePages(pub, items, onProgress);
+export async function savePages(pub, items, onProgress, swap) {
+  if (pub.source === 'cloud') return (await cloud()).savePages(pub, items, onProgress, swap);
   onProgress?.({ overall: 0.2, text: 'Making the cover' });
   const first = items[0];
   const cover = await makeCover(first.existing ? first.existing.local : first);

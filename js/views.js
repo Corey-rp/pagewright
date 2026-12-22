@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canPassword, lockedBook, unlockBook, canUseVisibility,
+  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, storedPdfCounts, importFromPdf, savePages, setVisibility, canPassword, lockedBook, unlockBook, canUseVisibility,
   canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
@@ -11,6 +11,8 @@ import { takeFiles } from './handoff.js';
 import { openDownloadDialog } from './download.js';
 import { shareMarkup, bindShare } from './share.js';
 import { ACCEPT, processFile, makeCover, classify, formatDuration, MediaError } from './media.js';
+import { brokenPdfs } from './bookpdf.js';
+import { replacePdfHtml, mountReplacePdf } from './replacepdf.js';
 import { Reader } from './reader.js';
 import * as skel from './skeleton.js';
 import { trackEvent } from './analytics.js';
@@ -509,6 +511,7 @@ function pagesEditorHtml(limitMb, video = true) {
           </div>
           <div data-sorter></div>
           <p class="pdf-found" role="status" hidden></p>
+          <p class="pdf-found pdf-cut" role="status" hidden></p>
         </div>`;
 }
 
@@ -516,8 +519,9 @@ function pagesEditorHtml(limitMb, video = true) {
  * Wires the editor inside `root`. Items are new pages from media.js / links, or existing pages
  * ({ existing, type, thumbUrl, label, ... }) when editing. Returns { items, preparing, destroy }.
  * `plan` names the plan the book follows: it sets the largest file, and links need Starter.
+ * `counts` promises the real number of pages of the stored PDFs (storedPdfCounts).
  */
-function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFile = () => {}, plan = () => 'free' } = {}) {
+function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFile = () => {}, plan = () => 'free', counts: counting = null } = {}) {
   const input = $('#file', root);
   const zone = $('.dropzone', root);
   const fileErrs = $('.file-errors', root);
@@ -526,6 +530,8 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
   let preparing = Promise.resolve();
   let destroyed = false;
   const editing = initial.some((p) => p.existing); // editing a published book, not a new one
+  const published = initial.filter((p) => p.existing?.row).map((p) => p.existing.row);
+  let counts = new Map(); // real page numbers of the stored PDFs, once known
   const urls = new Map();
   const thumbUrl = (p) => {
     if (p.thumbUrl) return p.thumbUrl;
@@ -566,6 +572,12 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
     ].filter(Boolean).join(' ');
     if (el.innerHTML !== html) el.innerHTML = html;
     el.hidden = !html;
+    // A PDF that lost a page is not stored: the page is still inside it (js/bookpdf.js).
+    const cut = $('.pdf-cut', root);
+    const lost = cloudMode && brokenPdfs(sorter.items, published, counts).size > 0;
+    const say = !lost ? '' : `${editing ? 'Some pages of the PDF are no longer in the book.' : 'You took pages out of your PDF.'} ${editing ? 'When you save, the stored PDF is deleted' : 'The PDF itself will not be stored'}, because those pages are still inside it. Readers get sharp copies of the pages you keep.${editing && plan() !== 'free' ? ' To keep a full PDF, use Replace the PDF instead.' : ''}`;
+    if (cut.textContent !== say) cut.textContent = say;
+    cut.hidden = !say;
   };
   const count = () => {
     const n = sorter.items.length;
@@ -574,6 +586,7 @@ function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFil
     showFound();
     root.dispatchEvent(new CustomEvent('pages-change', { detail: sorter.items }));
   };
+  counting?.then((c) => { counts = c; if (!destroyed) showFound(); }).catch(() => {});
   const sorter = createSorter($('[data-sorter]', root), {
     items: initial,
     thumb: rowThumb,
@@ -873,13 +886,14 @@ export async function editPages(main, id) {
   }
   const bookPlan = paidTeam(p, user) ? 'team' : planOf(user);
   const limitMb = Math.round(maxFileBytes(bookPlan) / 1024 / 1024);
-  const { items: initial, revoke } = await getEditablePages(p);
+  const { items: initial, revoke, left } = await getEditablePages(p);
   main.innerHTML = `
   <div class="wrap">
     <header class="page-head">
       <h1>Edit pages</h1>
       <p>Reorder, remove or add pages to <a href="#/doc/${esc(p.id)}">${esc(p.title)}</a>. The first page is the cover. Nothing changes until you save.</p>
     </header>
+    ${p.source === 'cloud' ? replacePdfHtml(initial, bookPlan !== 'free') : ''}
     ${p.source === 'cloud' && initial.some((x) => x.existing?.row.type === 'image' && x.existing.row.original_path && Number.isInteger(x.existing.row.original_page)) ? `<section class="pdf-import" aria-label="Bring in from the PDF">
       <p><strong>Bring in from the PDF.</strong> Reads the original PDF of this publication again and adds its text, contents list and links. Links you drew yourself stay.</p>
       <button class="btn" type="button" data-import>Bring in</button>
@@ -898,10 +912,29 @@ export async function editPages(main, id) {
     </form>
   </div>`;
   const form = $('form', main);
-  const errEl = $('.form-error', main);
-  const prog = $('.progress', main);
+  const errEl = $('.edit-bar .form-error', main);
+  const prog = $('.edit-bar .progress', main);
   let busy = false;
-  const ed = mountPagesEditor(main, { initial, isBusy: () => busy, plan: () => bookPlan });
+  let held = false; // a replacement stopped halfway: saving this list would undo it
+  const ed = mountPagesEditor(main, { initial, isBusy: () => busy, plan: () => bookPlan, counts: p.source === 'cloud' ? storedPdfCounts(p, initial.map((x) => x.existing.row)) : null });
+  if (left) { errEl.textContent = 'An old file of this publication could not be deleted yet. Reload this page to try again.'; errEl.hidden = false; }
+  const swap = p.source !== 'cloud' ? null : mountReplacePdf(main, {
+    pub: p, items: initial, maxBytes: maxFileBytes(bookPlan),
+    // One at a time: replacing, importing and saving all write the same pages.
+    busy: (on) => {
+      if (on === undefined) return busy;
+      busy = on;
+      $('.upload button[type="submit"]', main).disabled = on || held;
+      const bring = $('[data-import]', main);
+      if (bring) bring.disabled = on || held;
+      return busy;
+    },
+    hold: () => {
+      held = true;
+      main.querySelectorAll('.upload button[type="submit"], [data-import]').forEach((b) => { b.disabled = true; });
+    },
+    edited: () => ed.items.length !== initial.length || ed.items.some((x, i) => x !== initial[i]),
+  });
   $('[data-import]', main)?.addEventListener('click', async (e) => {
     if (busy) return;
     const btn = e.currentTarget;
@@ -929,7 +962,7 @@ export async function editPages(main, id) {
   window.addEventListener('beforeunload', guard);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || held) return;
     await ed.preparing();
     const items = [...ed.items];
     if (!items.length) { errEl.textContent = 'A publication needs at least one page.'; errEl.hidden = false; return; }
@@ -940,11 +973,20 @@ export async function editPages(main, id) {
     prog.hidden = false;
     const bar = $('.progress__bar span', prog);
     try {
-      await savePages(p, items, ({ overall, text }) => {
+      const kept = await savePages(p, items, ({ overall, text }) => {
         const pct = Math.round((overall || 0) * 100);
         bar.style.width = `${pct}%`;
         $('.meta', prog).textContent = `${text || 'Saving'}: ${pct}%`;
       });
+      if (kept) { // saved, but an old file is still there: say so instead of leaving
+        busy = false;
+        held = true;
+        form.classList.remove('is-busy');
+        prog.hidden = true;
+        errEl.textContent = 'The pages are saved, but an old file could not be deleted yet. Reload this page to try again.';
+        errEl.hidden = false;
+        return;
+      }
       toast('Pages saved');
       location.hash = `#/doc/${p.id}`;
     } catch (err) {
@@ -957,7 +999,7 @@ export async function editPages(main, id) {
       busy = false;
     }
   });
-  return () => { window.removeEventListener('beforeunload', guard); ed.destroy(); revoke(); };
+  return () => { window.removeEventListener('beforeunload', guard); swap?.destroy(); ed.destroy(); revoke(); };
 }
 
 // ------------------------------------------------------------------ publication page

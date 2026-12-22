@@ -178,7 +178,7 @@ async function processPdf(file, onStep, maxBytes) {
         thumb: thumb.blob, poster: null, duration: null, label: `Page ${i} · ${file.name}`, source: file.name,
         orig: keep ? { blob: file, mime: 'application/pdf', ext: 'pdf', width: Math.round(vp.width), height: Math.round(vp.height), page: i - 1 } : null,
         warning: !keep && i === 1 ? ORIGINAL_TOO_LARGE : null,
-        pdf: { doc: file, page: i - 1, ...await readPage(pdf, i - 1, headings) },
+        pdf: { doc: file, page: i - 1, of: pdf.numPages, ...await readPage(pdf, i - 1, headings) },
       });
       canvas.width = 0; canvas.height = 0;
     }
