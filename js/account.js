@@ -22,14 +22,15 @@ export function accountSections(main, c, prof) {
   host.innerHTML = `
     <section class="zone" aria-labelledby="export-h">
       <h2 id="export-h">Export your data</h2>
-      <p>Download a copy of what Pagewright holds about you as one JSON file: your profile, publications with their page lists and file links, comments, collections, purchases, sales and plan status.</p>
-      <p class="hint">Links to private publications expire after about six hours, so download the files you want to keep soon after exporting.</p>
+      <p>One JSON file with your profile, publications, comments, collections, purchases, sales and plan.</p>
+      <p class="hint">Links to private files in it stop working after about six hours.</p>
       <p class="form-error" role="alert" hidden data-export-error></p>
       <div class="gate__actions"><button class="btn" type="button" data-export>${icon('download')}Export my data</button></div>
     </section>
     <section class="zone zone--danger" aria-labelledby="delete-h">
       <h2 id="delete-h">Delete your Pagewright account</h2>
-      <p>This permanently deletes your Pagewright data. It cannot be undone, so export it first if you want a copy.</p>
+      <p>This cannot be undone. Export your data first if you want a copy.</p>
+      <details class="zone__more"><summary>What gets deleted, and what stays</summary>
       <h3>What will be deleted</h3>
       <ul class="zone__list">${DELETES.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
       <h3>What stays</h3>
@@ -37,6 +38,7 @@ export function accountSections(main, c, prof) {
         <li>Your sign-in is shared with other reupd services and stays. Deleting here only removes Pagewright data.</li>
         <li>Payment records held by Stripe, and sales records Pagewright must keep for tax and accounting.</li>
       </ul>
+      </details>
       <div class="zone__checks" data-checks aria-live="polite"><p class="meta">Checking whether your account can be deleted…</p></div>
       <div class="gate__actions"><button class="btn btn--danger" type="button" data-delete disabled>${icon('trash')}Delete my account</button></div>
     </section>`;

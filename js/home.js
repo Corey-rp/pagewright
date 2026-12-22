@@ -123,7 +123,7 @@ export const tryHtml = () => `
   <section class="section wrap try" aria-labelledby="try-title">
     <div class="try__head">
       <h2 class="try__title" id="try-title">Try it with your own PDF.</h2>
-      <p>Drop a PDF or some photos here and turn the pages. It stays in this browser: nothing is uploaded and you do not need an account.</p>
+      <p>Turn the pages right here. Nothing is uploaded, and you need no account.</p>
     </div>
     <input class="vh" type="file" accept="${TRY_ACCEPT}" multiple tabindex="-1" aria-hidden="true" data-file>
     <div class="try__desk">

@@ -22,51 +22,52 @@ const FEATURE_GROUPS = [
     id: 'publish', title: 'Publish from what you already have', img: 'images/open-book-chair.jpg', w: 1400, h: 2100,
     alt: 'A photo book lying open on an upholstered chair',
     items: [
-      ['PDFs and photos', 'Drop in a PDF or a folder of photos. Pages are prepared in your browser, so big files never wait on a server to convert.'],
-      ['Your own video', 'Put a short video on a page of the book, or publish it by itself with its own player.', 'Starter'],
-      ['Link pages', 'Add a YouTube, Vimeo, Instagram, TikTok, X, Spotify or SoundCloud link as its own page, playable inside the book.'],
-      ['Reorder and replace', 'Drag pages into a new order, add more or remove some after publishing. Readers keep the same link.'],
-      ['Clickable links', 'Draw a box over part of a page and send readers to your shop, a booking page or another page of the book. Links already in your PDF come along.', 'Starter'],
-      ['Link safety', 'Readers see which website a link goes to before it opens, and can report a harmful one. We can block a dangerous website everywhere on Pagewright.'],
+      ['PDFs and photos', 'Drop them in and your browser sets the pages.'],
+      ['Your own video', 'On a page of the book, or published by itself.', 'Starter'],
+      ['Link pages', 'YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud, inside the book.'],
+      ['Reorder and replace', 'Change the pages any time. The link stays the same.'],
+      ['Clickable links', 'Draw a box on a page and link it to your shop. Links in your PDF come along.', 'Starter'],
+      ['Link safety', 'Readers see where a link goes before it opens.'],
     ],
   },
   {
     id: 'read', title: 'A reader people enjoy', img: 'images/product/phone.webp', w: 780, h: 1560, look: 'phone', alt: 'The Pagewright reader on a phone, showing a painted flower from Night Garden with a comment pinned to it',
     items: [
-      ['Real page turns', 'Pages curl and turn like paper, with an optional page sound. A single page on phones, a spread on wider screens.'],
-      ['Scroll mode', 'Readers who prefer it can switch to one long column of pages.'],
-      ['Search and read as text', 'Find a word anywhere in a PDF book, open its contents list, or read the words alone in large, plain type.'],
-      ['Accessibility settings', 'Bigger text, stronger contrast and less motion, from the button at the top of every page.'],
-      ['Zoom and full screen', 'Pinch or use the buttons to read the small print. Sharp pages from PDFs, even zoomed in.'],
-      ['Comments and pinned notes', 'Readers can comment under a publication or pin a note to a spot on a page. You can turn comments off.'],
+      ['Real page turns', 'Pages curl like paper, with an optional sound.'],
+      ['Scroll mode', 'One long column, for readers who prefer it.'],
+      ['Search and read as text', 'Find a word in a PDF book, or read it in large type.'],
+      ['Accessibility settings', 'Bigger text, stronger contrast and less motion.'],
+      ['Zoom and full screen', 'Pinch in to read the small print.'],
+      ['Comments and pinned notes', 'Readers can pin a note to a page, if you let them.'],
     ],
   },
   {
     id: 'share', title: 'Share it anywhere', img: 'images/product/share.webp', w: 1320, h: 1220, look: 'panel', alt: 'The share panel on a publication page: a link, an embed code, buttons to post it and a QR code',
     items: [
-      ['Links and embeds', 'A link for every publication and an embed code for your own website, both free.'],
-      ['Downloads', 'Let readers save a PDF of the book or the original file, or switch downloads off.'],
-      ['Promo kit', 'Square and story images made from your cover, ready for social posts.', 'Pro'],
-      ['GIF maker', 'An animated GIF of your pages turning, made in your browser for social posts.', 'Pro'],
-      ['Collections', 'Group publications into shelves on your profile, such as issues, seasons or clients.'],
+      ['Links and embeds', 'A link and an embed code for every publication.'],
+      ['QR codes', 'For posters, menus and tickets.'],
+      ['Downloads', 'Let readers save a PDF, or switch it off.'],
+      ['Promo kit', 'Share images made from your cover.', 'Pro'],
+      ['GIF maker', 'Your pages turning, as an animated GIF.', 'Pro'],
+      ['Collections', 'Shelves for your issues, seasons or clients.'],
     ],
   },
   {
     id: 'control', title: 'Decide who sees it',
     items: [
       ['Public', 'On the shelf, in search and on your profile.'],
-      ['Unlisted', 'Left off the shelf and your profile. Anyone you send the link to can read it.', 'Starter'],
-      ['Password', 'For clients, members or a class. Readers need the link and a password you choose, and no account.', 'Pro'],
-      ['Private', 'Only you, signed in. The files move to locked storage and links stop working.', 'Pro'],
+      ['Unlisted', 'Only people with the link.', 'Starter'],
+      ['Password', 'The link, plus a password you choose.', 'Pro'],
+      ['Private', 'Only you, signed in.', 'Pro'],
     ],
   },
   {
     id: 'stats', title: 'See what gets read',
     items: [
-      ['Views', 'A running count of how often each publication is opened, shown only to you.', 'Pro'],
-      ['Readers over time', 'Readers per day, how many pages they read and how long they stay.', 'Starter'],
-      ['Every page', 'Readers on each page and the page where they stop, so you know what holds attention.', 'Pro'],
-      ['Link clicks', 'How many readers opened each link in your pages, such as a product in a catalogue.', 'Pro'],
+      ['Views', 'How often each publication is opened.', 'Pro'],
+      ['Readers over time', 'Readers per day, and how long they stay.', 'Starter'],
+      ['Every page', 'Which pages get read, and where readers stop.', 'Pro'],
+      ['Link clicks', 'Which links your readers open.', 'Pro'],
     ],
   },
 ];
@@ -78,7 +79,7 @@ export function features(main) {
     <header class="page-head content-head">
       <p class="kicker">Features</p>
       <h1>Everything between the PDF and the reader.</h1>
-      <p>Pagewright turns files you already make into books people page through, then helps you share them and see what gets read.</p>
+      <p>Turn files you already have into books people page through.</p>
     </header>
     <figure class="feat-hero"><img src="images/product/reader.webp" alt="The Pagewright reader open at a spread of Night Garden, with page controls, zoom, comments and sharing" width="1600" height="1075" decoding="async"><figcaption>The reader, open at Night Garden. <a class="text-link" href="#/read/ca984a74-43df-44e0-9b6f-327fed3f29db">Turn the pages yourself</a></figcaption></figure>
     ${FEATURE_GROUPS.map((g, i) => `
@@ -89,7 +90,7 @@ export function features(main) {
         <dl class="feat__list">${g.items.map(([t, d, plan]) => `<div><dt>${t}${tag(plan)}</dt><dd>${d}</dd></div>`).join('')}</dl>
       </div>
     </section>`).join('')}
-    <p class="meta content-note">Features marked Starter or Pro are also on every plan above, Team included; the rest is on every plan. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
+    <p class="meta content-note">Everything without a tag is on every plan, and Team has it all. <a class="text-link" href="#/pricing">Compare plans</a>.</p>
     ${cta}
   </div>`;
   return null;
@@ -328,14 +329,14 @@ const HELP = [
     ['edit-pages', 'Adding, removing or reordering pages', 'In your Dashboard choose Edit pages next to the publication. Drag pages into order, add new files or remove pages, then Save. The link and the statistics stay the same.'],
     ['pdf-text', 'Search, contents and links from a PDF', 'When you add a PDF, its text, contents list and links come along with the pages. Readers get Search and Read as text in the reader, and Contents if the PDF has bookmarks. Links need Starter or above. For a book you published before, choose Edit pages in your Dashboard, then Bring in. A scanned PDF has no text to bring.'],
     ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4.`],
-    ['delete', 'Deleting a publication', 'Choose Delete in your Dashboard or on the publication page. This removes it for everyone, with its files and comments, and cannot be undone.'],
+    ['delete', 'Deleting a publication', 'Choose Delete on the publication page, or under More in your Dashboard. This removes it for everyone, with its files and comments, and cannot be undone.'],
   ]],
   ['sharing', 'Sharing and embedding', [
     ['share-link', 'Sharing a link', 'Every publication page has a Share section with its link and buttons for common networks. Public publications show their own cover, title and description when the link is posted. To share a particular page, open the book at that page and copy the address from your browser.'],
     ['embed', 'Embedding on your website', 'Copy the embed code from the Share section and paste it into your site as HTML. The embed is a full reader that adjusts to its width.'],
     ['downloads', 'Letting readers download', 'Allow download in the publication settings lets readers save a PDF of the book, and the original file when it is one PDF or one video. You can always download your own.'],
-    ['gif', 'Making a GIF of your pages', 'The GIF maker comes with Pro and Team. Choose Make a GIF on your publication page or next to it in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
-    ['promo-kit', 'Using the promo kit', 'On Pro or Team, choose Promo kit next to a publication in your Dashboard. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
+    ['gif', 'Making a GIF of your pages', 'The GIF maker comes with Pro and Team. Choose Make a GIF on your publication page, or under More in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
+    ['promo-kit', 'Using the promo kit', 'On Pro or Team, open More next to a publication in your Dashboard and choose Promo kit. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
     ['branding', 'Branding your reader', 'On Pro or Team, open Branding in your Dashboard. Add your logo, pick an accent colour for the reader, hide the Pagewright mark and choose your own back cover with a short line of text and an https link. Changes apply to all your publications and embeds as soon as you save. If you move to a lower plan your settings are kept but readers see the standard reader again.'],
   ]],
   ['privacy', 'Privacy and visibility', [
@@ -628,20 +629,29 @@ const LEGAL_PAGES = {
       ['h', 'Your account'],
       ['p', 'You need to be at least 13 to create an account, and at least 18 (or have a parent or guardian\'s permission) to buy or sell. Keep your password to yourself; you are responsible for what happens under your account. Tell us if you think someone else has used it.'],
       ['h', 'Your publications'],
-      ['p', 'You keep every right to what you publish. You give us permission to store, process, display and deliver it, including page images, thumbnails and covers, in the ways your settings allow (public, unlisted, password-protected, private, embeds, downloads and sharing). This permission ends when you delete the publication, except for copies readers already downloaded and for publications that people have bought (see Selling).'],
-      ['p', 'Only publish material you own or have permission to use. Do not publish anything illegal, hateful, sexually explicit involving minors, harassing, deceptive, or that infringes someone else\'s copyright, trademark or privacy. Do not link to scams, malware or other harmful websites; we may block such links. We may remove publications or comments that break these rules and suspend accounts that keep doing so. To report content, including copyright complaints, contact us at ' + contact() + ' with a link to it.'],
+      ['p', 'You keep every right to what you publish. You give us permission to store, process, display and deliver it, including page images, thumbnails and covers, in the ways your settings allow (public, unlisted, password-protected, private, embeds, downloads and sharing).'],
+      ['p', 'This permission ends when you delete the publication, except for copies readers already downloaded and for publications that people have bought (see Selling).'],
+      ['p', 'Only publish material you own or have permission to use.'],
+      ['p', 'Do not publish anything illegal, hateful, sexually explicit involving minors, harassing, deceptive, or that infringes someone else\'s copyright, trademark or privacy. Do not link to scams, malware or other harmful websites; we may block such links.'],
+      ['p', 'We may remove publications or comments that break these rules and suspend accounts that keep doing so. To report content, including copyright complaints, contact us at ' + contact() + ' with a link to it.'],
       ['h', 'Using the site'],
       ['p', 'Do not try to get around the paywall, other people\'s privacy settings or our limits, overload or attack the service, or scrape it in bulk. Reading, sharing links and embedding publications the way the site offers is welcome.'],
       ['h', 'Selling publications'],
-      ['p', 'Publishers on the Pro and Team plans can sell a public publication for a one-time price, with some pages free to preview. Payments are processed by Stripe. Payment processing services for publishers on Pagewright are provided by Stripe and are subject to the <a href="https://stripe.com/connect-account/legal" rel="noopener">Stripe Connected Account Agreement</a>, which includes the <a href="https://stripe.com/legal" rel="noopener">Stripe Terms of Service</a> (together, the "Stripe Services Agreement"). By selling on Pagewright you agree to be bound by the Stripe Services Agreement, as Stripe may change it from time to time. As a condition of Pagewright enabling payment processing through Stripe, you agree to give us accurate and complete information about you and your business, and you authorize us to share it and transaction information related to your use of the payment processing services provided by Stripe.'],
-      ['p', 'For each sale Pagewright keeps a fee of 5% of the price plus the card processing fee (about 2.9% + 30 cents); the rest goes to your Stripe account and is paid out on Stripe\'s schedule. We will tell you before these fees change. You are responsible for your publication\'s content, for describing it honestly, and for any taxes on your income from sales.'],
-      ['p', 'Buyers keep what they paid for: once a publication has been bought, it cannot be deleted, made private or unpublished, and it stays readable to its buyers. If we have to remove a sold publication because it breaks these terms, buyers may be refunded, and the refund comes out of the publisher\'s share.'],
+      ['p', 'Publishers on the Pro and Team plans can sell a public publication for a one-time price, with some pages free to preview.'],
+      ['p', 'Payments are processed by Stripe. Payment processing services for publishers on Pagewright are provided by Stripe and are subject to the <a href="https://stripe.com/connect-account/legal" rel="noopener">Stripe Connected Account Agreement</a>, which includes the <a href="https://stripe.com/legal" rel="noopener">Stripe Terms of Service</a> (together, the "Stripe Services Agreement"). By selling on Pagewright you agree to be bound by the Stripe Services Agreement, as Stripe may change it from time to time.'],
+      ['p', 'As a condition of Pagewright enabling payment processing through Stripe, you agree to give us accurate and complete information about you and your business, and you authorize us to share it and transaction information related to your use of the payment processing services provided by Stripe.'],
+      ['p', 'For each sale Pagewright keeps a fee of 5% of the price plus the card processing fee (about 2.9% + 30 cents); the rest goes to your Stripe account and is paid out on Stripe\'s schedule. We will tell you before these fees change.'],
+      ['p', 'You are responsible for your publication\'s content, for describing it honestly, and for any taxes on your income from sales.'],
+      ['p', 'Buyers keep what they paid for: once a publication has been bought, it cannot be deleted, made private or unpublished, and it stays readable to its buyers.'],
+      ['p', 'If we have to remove a sold publication because it breaks these terms, buyers may be refunded, and the refund comes out of the publisher\'s share.'],
       ['h', 'Buying publications'],
       ['p', 'A purchase gives you a personal, non-transferable right to read the publication on Pagewright on any device where you sign in, for as long as the site operates. It does not transfer copyright and does not let you share or resell the publication. Refunds are covered by our <a href="#/refunds">Refund policy</a>.'],
       ['h', 'Plans'],
       ['p', 'Some features depend on your plan, as shown on the <a href="#/pricing">Pricing</a> page. If we change what a plan includes, we will give notice on the site first.'],
       ['h', 'Ending your account'],
-      ['p', `You can delete your publications at any time. To close your account, open <a href="#/settings">Profile settings</a> and use Delete your Pagewright account, which removes your profile, publications, files, comments and collections. It cannot be done while a plan subscription is running, or while people own publications you sold; settings explains what to do, and you can contact us at ${contact()} for anything else. Your sign-in is shared with other reupd services and stays. We may suspend or close accounts that break these terms. Sections about payments, purchases already made, and limits of liability continue after an account closes.`],
+      ['p', `You can delete your publications at any time. To close your account, open <a href="#/settings">Profile settings</a> and use Delete your Pagewright account, which removes your profile, publications, files, comments and collections.`],
+      ['p', `It cannot be done while a plan subscription is running, or while people own publications you sold; settings explains what to do, and you can contact us at ${contact()} for anything else. Your sign-in is shared with other reupd services and stays.`],
+      ['p', `We may suspend or close accounts that break these terms. Sections about payments, purchases already made, and limits of liability continue after an account closes.`],
       ['h', 'No guarantees'],
       ['p', 'Pagewright is provided "as is". We work to keep it running and your files safe, but we do not promise it will always be available or free of errors. Keep your own copies of what you publish.'],
       ['h', 'Limits of liability'],
@@ -670,7 +680,9 @@ const LEGAL_PAGES = {
         '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
       ]],
       ['h', 'What stays on your device'],
-      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid, accessibility settings) in local storage, and a key for each password-protected publication you have opened. Pagewright sets no advertising or tracking cookies. Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
+      ['p', 'Your browser keeps your sign-in and a few preferences (reading mode, sound, list or grid, accessibility settings) in local storage, and a key for each password-protected publication you have opened.'],
+      ['p', 'Pagewright sets no advertising or tracking cookies.'],
+      ['p', 'Publications can contain videos or embeds from other sites (such as YouTube); those load only when shown and are covered by those sites\' own policies.'],
       ['h', 'Why we use it'],
       ['p', 'To run your account, show your publications to the people you choose, process purchases and pay publishers, prevent abuse and fraud, give publishers their statistics, keep records the law requires, and improve the site.'],
       ['h', 'Who else handles it'],
@@ -686,7 +698,9 @@ const LEGAL_PAGES = {
       ['h', 'How long we keep it'],
       ['p', 'Your account and publications are kept until you delete them or delete your account in Profile settings. Purchase and sale records are kept as long as tax and accounting rules require, even after an account closes. Anonymous reading statistics are kept so publishers can see their history.'],
       ['h', 'Your choices and rights'],
-      ['p', `You can edit your profile and delete your publications and comments yourself. In <a href="#/settings">Profile settings</a> you can also download a copy of your data (Export my data) and delete your Pagewright account (Delete my account). Deleting removes your Pagewright data; your sign-in is shared with other reupd services and stays. For anything else, such as correcting data or a request we cannot handle there, contact ${contact()}. Depending on where you live (for example the EU, UK or California) you may have further rights, such as objecting to some uses; we will honour them.`],
+      ['p', `You can edit your profile and delete your publications and comments yourself. In <a href="#/settings">Profile settings</a> you can also download a copy of your data (Export my data) and delete your Pagewright account (Delete my account).`],
+      ['p', `Deleting removes your Pagewright data; your sign-in is shared with other reupd services and stays. For anything else, such as correcting data or a request we cannot handle there, contact ${contact()}.`],
+      ['p', `Depending on where you live (for example the EU, UK or California) you may have further rights, such as objecting to some uses; we will honour them.`],
       ['h', 'Children'],
       ['p', 'Pagewright is not meant for children under 13, and we do not knowingly collect their information.'],
       ['h', 'Changes and contact'],
@@ -719,7 +733,9 @@ export function legal(main, which) {
   const page = LEGAL_PAGES[which];
   if (!page) { location.hash = '#/'; return null; }
   setTitle(page.title);
-  const block = ([k, t]) => (k === 'h' ? `<h2>${t}</h2>` : k === 'ul' ? `<ul>${t.map((li) => `<li>${li}</li>`).join('')}</ul>` : `<p>${t}</p>`);
+  const block = ([k, t]) => (k === 'ul' ? `<ul>${t.map((li) => `<li>${li}</li>`).join('')}</ul>` : `<p>${t}</p>`);
+  const parts = []; // one part per heading, for the list beside the text
+  for (const b of page.body()) { if (b[0] === 'h') parts.push({ title: b[1], body: [] }); else parts[parts.length - 1].body.push(b); }
   main.innerHTML = `
   <div class="wrap content">
     <article class="article legal">
@@ -727,10 +743,23 @@ export function legal(main, which) {
       <h1>${page.title}</h1>
       <p class="legal__lede">${page.lede}</p>
       <p class="meta">Last updated ${LEGAL.updated}</p>
-      ${page.body().map(block).join('')}
+      <details class="legal-nav" ${matchMedia('(min-width: 961px)').matches ? 'open' : ''}>
+        <summary>On this page</summary>
+        <ul>${parts.map((x, i) => `<li><a href="#/${which}" data-part="${i}">${x.title}</a></li>`).join('')}</ul>
+      </details>
+      ${parts.map((x, i) => `<section aria-labelledby="part-${i}"><h2 id="part-${i}" tabindex="-1">${x.title}</h2>${x.body.map(block).join('')}</section>`).join('')}
       <nav class="article__more" aria-label="Other policies"><p class="kicker">Also read</p>
         <ul>${Object.entries(LEGAL_PAGES).filter(([k]) => k !== which).map(([k, p]) => `<li><a href="#/${k}">${p.title}</a></li>`).join('')}</ul></nav>
     </article>
   </div>`;
+  // The address stays on the page's own route, so a jump scrolls and moves the focus itself.
+  $('.legal-nav', main).addEventListener('click', (e) => {
+    const a = e.target.closest('[data-part]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const h = $(`#part-${a.dataset.part}`, main);
+    h.focus({ preventScroll: true });
+    h.scrollIntoView();
+  });
   return null;
 }

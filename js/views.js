@@ -17,7 +17,7 @@ import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
 import { fileLimitMb } from './config.js';
-import { TEAM, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers, clampMembers, PLAN_FEATURES, planCardFeatures, isSoon } from './plans.js';
+import { TEAM, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers, clampMembers, PLAN_FEATURES, planCardFeatures, isShared, isSoon } from './plans.js';
 import { formatPrice, buyPublication } from './sales.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
@@ -29,9 +29,9 @@ const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `
 const VIS_LABEL = { unlisted: 'Unlisted', password: 'Password', private: 'Private' };
 const VIS_CHOICES = [
   ['public', 'Public', 'On the shelf, in search and on your profile.'],
-  ['unlisted', 'Unlisted', 'Not listed anywhere. Anyone with the link or an embed can read it, including links already shared.'],
-  ['password', 'Password', 'Not listed anywhere. People need the link and a password you choose. No account needed.'],
-  ['private', 'Private', 'Only you can see it, signed in. Share links and embeds stop working. Copies people already saved cannot be recalled.'],
+  ['unlisted', 'Unlisted', 'Not listed. Anyone with the link can read it.'],
+  ['password', 'Password', 'Not listed. Readers need the link and a password.'],
+  ['private', 'Private', 'Only you, signed in. Links already shared stop working.'],
 ];
 
 export const BOOK_PASS_MIN = 8; // as in 0020_book_passwords.sql
@@ -53,7 +53,7 @@ const passProblem = (fd, current) => {
 };
 
 /** Public / Unlisted / Password / Private radios. Unlisted needs Starter, the other two need Pro. */
-function visibilityField(current, user) {
+function visibilityField(current, user, existing = false) {
   const passId = `vis-pass-${++passN}`;
   // A book that has a password keeps it on any plan, and it can still be changed.
   const needs = (v) => (v === 'password' && current === 'password' ? '' : v === 'unlisted' && !canUseVisibility(user, 'unlisted') ? 'Starter'
@@ -63,7 +63,7 @@ function visibilityField(current, user) {
   return `<fieldset class="field vis-choice"><legend>Who can see it</legend>
     ${choices.map(([v, label, help]) => {
       const tag = needs(v);
-      return `<label class="radio${tag ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${tag ? 'disabled' : ''}><span>${label}${tag ? ` <span class="tag-pro">${tag}</span>` : ''}<small>${help}</small></span></label>${v === 'password' && !tag ? `
+      return `<label class="radio${tag ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${tag ? 'disabled' : ''}><span>${label}${tag ? ` <span class="tag-pro">${tag}</span>` : ''}<small>${help}${existing && v === 'private' ? ' Copies people already saved cannot be recalled.' : ''}</small></span></label>${v === 'password' && !tag ? `
       <div class="vis-pass" ${current === 'password' ? '' : 'hidden'}>
         <label for="${passId}">${current === 'password' ? 'New password' : 'Password for readers'}</label>
         <input id="${passId}" name="bookPassword" type="text" maxlength="72" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="${passId}-h">
@@ -155,11 +155,11 @@ ${tryHtml()}
       <p class="kicker">How it works</p>
       <h2 class="how__title" id="how-title">From files to page-turner.</h2>
       <ol class="steps">
-        <li><h3>Drop in your files</h3><p>PDFs, JPEG, PNG, WebP, GIF or AVIF photos, and MP4, WebM or MOV video${cloudMode ? ' from Starter up' : ''}. Mix them and put the pages in any order.</p></li>
+        <li><h3>Drop in your files</h3><p>A PDF or photos, in any order.${cloudMode ? ' Add video from Starter up.' : ' Video works too.'}</p></li>
         <li><h3>Pagewright sets the pages</h3><p>${cloudMode
-          ? 'Pages are prepared in your browser, then published to the shelf under your name. Videos play right on the page.'
-          : 'Every page is prepared in your browser and kept there. Videos play right on the page.'}</p></li>
-        <li><h3>Share it or embed it</h3><p>Copy a link, post it, or paste an embed code into any site. Readers turn pages with a drag, a tap or the arrow keys.</p></li>
+          ? 'Your browser prepares them, then the book goes on the shelf under your name.'
+          : 'Your browser prepares them and keeps them there.'}</p></li>
+        <li><h3>Share it or embed it</h3><p>Copy the link, post it, or paste the embed code into any site.</p></li>
       </ol>
     </div>
   </section>
@@ -216,21 +216,21 @@ const YEARLY_OFF = 0.10;
 const PLANS = [
   {
     id: 'free', name: 'Free', monthly: 0,
-    pitch: 'Everything you need to publish and share, for personal projects and trying it out.',
+    pitch: 'For personal projects and trying it out.',
   },
   {
     id: 'starter', name: 'Starter', monthly: 9,
-    pitch: 'For a small shop, club or newsletter that publishes every month.',
+    pitch: 'For a small shop, club or newsletter.',
     lead: 'Everything in Free, plus:',
   },
   {
     id: 'pro', name: 'Pro', monthly: 20, featured: true,
-    pitch: 'For creators who publish often and want private books and full statistics.',
+    pitch: 'For creators who sell and want full statistics.',
     lead: 'Everything in Starter, plus:',
   },
   {
     id: 'team', name: 'Team', monthly: 79,
-    pitch: 'For studios, shops and newsrooms that publish together, from 5 to 25 people.',
+    pitch: 'For studios and newsrooms that publish together.',
     lead: 'Everything in Pro, plus:',
   },
 ];
@@ -248,16 +248,18 @@ const money = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 const PRICING_FAQ = [
-  ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication without an account, whatever plan the publisher is on.'],
-  ['How do I pay?', 'Every paid plan is paid by card through Stripe, monthly or yearly. Team costs $79 a month and includes 5 members; each extra member is $15 a month, up to 25 members. Need more than 25? Contact us.'],
-  ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between plans, pick the other plan there and the unused time on the old one is credited to you. A Team can add or remove members from the Plan page: extra members are charged pro rata for the rest of the period, and removed ones are credited.'],
-  ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
-  ['What is the difference between unlisted, password and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. With a password, readers need the link and the password you chose, and no account. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
-  ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books, videos, large files and books already for sale stay as they are, but new ones must fit the new plan.'],
+  ['Does reading cost anything?', 'No. Anyone can read, share and embed a publication, without an account.'],
+  ['How do I pay?', 'By card through Stripe, monthly or yearly. Team is $79 a month with 5 members, plus $15 for each extra member, up to 25. For more, contact us.'],
+  ['Can I cancel or change plan?', 'Yes, any time, under Plan in your Dashboard. A cancelled plan stays on until the end of the period you paid for. If you switch, the unused time is credited to you. Added team members are charged for the rest of the period, and removed ones are credited.'],
+  ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off.'],
+  ['Unlisted, password or private?', '<strong>Unlisted:</strong> anyone with the link can read it.<br><strong>Password:</strong> readers need the link and your password.<br><strong>Private:</strong> only you can open it, signed in.<br>None of them show on the shelf, in search or on your profile.'],
+  ['What happens to my publications if I change plans?', 'They stay published, just as they are. After moving to a smaller plan, new ones must fit that plan.'],
 ];
 
 let yearlyBilling = false;
 let teamMembers = TEAM.included;
+let compareAll = false; // the Compare table starts with what differs between plans
+const SHARED_ROWS = PLAN_FEATURES.flatMap((g) => g.rows).filter(isShared).length;
 const PENDING_PLAN = 'pw:plan';
 
 export async function pricing(main) {
@@ -308,6 +310,7 @@ export async function pricing(main) {
   };
   const cell = (v, soon) => (soon ? '<span class="soon">Coming soon</span>' : v === true ? `<span class="cmp__yes" role="img" aria-label="Included"></span>`
     : v === false ? '<span class="cmp__no" role="img" aria-label="Not included"></span>' : esc(v));
+  const sharedNote = () => `${SHARED_ROWS} more features are the same on every plan, Free included.`;
   const compare = () => `
     <table class="cmp">
       <caption class="vh">Features of each plan</caption>
@@ -315,7 +318,7 @@ export async function pricing(main) {
         const pr = price(p);
         return `<th scope="col" class="${p.featured ? 'is-featured' : ''}${p.id === current ? ' is-mine' : ''}"><span class="cmp__plan">${p.name}</span><span class="cmp__price">${pr.amount}${p.monthly ? '<small>/mo</small>' : ''}</span></th>`;
       }).join('')}</tr></thead>
-      ${PLAN_FEATURES.map((g) => `<tbody>
+      ${PLAN_FEATURES.map((g) => ({ ...g, rows: g.rows.filter((r) => compareAll || !isShared(r)) })).filter((g) => g.rows.length).map((g) => `<tbody>
         <tr class="cmp__group"><th scope="rowgroup" colspan="${PLANS.length + 1}">${g.section}</th></tr>
         ${g.rows.map((r) => `<tr><th scope="row">${esc(r.label)}${r.fresh ? ' <span class="tag-pro">New</span>' : ''}</th>${PLANS.map((pl) => `<td class="${pl.featured ? 'is-featured' : ''}">${cell(r[pl.id], isSoon(r, pl.id))}</td>`).join('')}</tr>`).join('')}
       </tbody>`).join('')}
@@ -326,7 +329,7 @@ export async function pricing(main) {
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
       <div class="page-head__row">
-        <p>Start on Free and publish as much as you like. Starter, Pro and Team add video, privacy, statistics, selling and more.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+        <p>Publish as much as you like on Free. Upgrade for video, privacy, statistics and selling.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
         <div class="billing">
           <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
         </div>
@@ -338,12 +341,13 @@ export async function pricing(main) {
       <p class="compare__lede" data-compare-note>${yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.'}</p>
       <p class="compare__hint" aria-hidden="true">Scroll sideways to compare${icon('arrow-right')}</p>
       <div class="cmp-scroll" data-compare tabindex="0" role="region" aria-labelledby="compare-title">${compare()}</div>
+      <p class="compare__more"><span data-compare-count>${sharedNote()}</span> <button class="text-link" type="button" data-compare-all aria-expanded="${compareAll}">${compareAll ? 'Hide them' : 'Show them'}</button></p>
     </section>
     <section class="section pricing-faq" aria-labelledby="faq-title">
       <img class="pricing-faq__img" src="images/open-magazine-table.jpg" alt="A magazine lying open on a wooden table next to a potted plant" width="1400" height="2100" loading="lazy" decoding="async">
       <div>
         <h2 class="pricing-faq__title" id="faq-title">Questions</h2>
-        <dl class="faq">${PRICING_FAQ.map(([q, a]) => `<div><dt>${q}</dt><dd>${a}</dd></div>`).join('')}</dl>
+        ${PRICING_FAQ.map(([q, a], i) => `<details class="help-q"${i ? '' : ' open'}><summary><span>${q}</span>${icon('chevron-down')}</summary><div class="help-q__body"><p>${a}</p></div></details>`).join('')}
       </div>
     </section>
   </div>`;
@@ -355,6 +359,12 @@ export async function pricing(main) {
     $('[data-compare]', main).innerHTML = compare();
     $('[data-compare-note]', main).textContent = yearlyBilling ? 'Prices per month, billed yearly.' : 'Prices per month, billed monthly.';
     trackEvent('pricing-billing', { yearly: yearlyBilling });
+  });
+  $('[data-compare-all]', main).addEventListener('click', (e) => {
+    compareAll = !compareAll;
+    $('[data-compare]', main).innerHTML = compare();
+    e.currentTarget.textContent = compareAll ? 'Hide them' : 'Show them';
+    e.currentTarget.setAttribute('aria-expanded', String(compareAll));
   });
   // The members stepper on the Team card: the total follows the box and the monthly/yearly switch.
   const showTotal = () => { const t = $('[data-members-total]', main); if (t) t.innerHTML = teamTotalText(teamMembers, yearlyBilling); };
@@ -478,7 +488,7 @@ function pagesEditorHtml(limitMb, video = true) {
           <span class="dropzone__body">
             ${icon('upload', 'dropzone__icon')}
             <strong>Drop files here</strong>
-            <span class="meta">or click to choose. PDF, JPEG, PNG, WebP, GIF${video ? ', AVIF, MP4, WebM or MOV' : ' or AVIF'}. Up to ${limitMb} MB per file.${video ? '' : ' Your own video files come with Starter.'}</span>
+            <span class="meta">or click to choose. PDF${video ? ', photos or video' : ' or photos'}, up to ${limitMb} MB each.${video ? '' : ' Your own video files come with Starter.'}</span>
           </span>
         </label>
         <div class="add-link">
@@ -487,7 +497,7 @@ function pagesEditorHtml(limitMb, video = true) {
             <input id="link-url" name="link-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" aria-describedby="link-hint link-error">
             <button class="btn" type="button" data-add-link>Add</button>
           </div>
-          <span class="hint" id="link-hint">A YouTube or Vimeo video, Instagram post or reel, TikTok video, X post, Spotify track, album, playlist or episode, or SoundCloud track. Each link becomes a page.</span>
+          <span class="hint" id="link-hint">YouTube, Vimeo, Instagram, TikTok, X, Spotify or SoundCloud. Each link becomes a page.</span>
           <p class="link-error" id="link-error" role="alert" hidden></p>
         </div>
         <p class="prep meta" aria-live="polite" hidden></p>
@@ -673,7 +683,7 @@ export async function upload(main) {
     <header class="page-head">
       <h1>Publish</h1>
       <p>${cloudMode
-        ? `Add PDFs, photos${planOf(user) !== 'free' || publishTeams.length ? ', videos' : ''} and links, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>. Pages are prepared in your browser before upload.`
+        ? `Add your files, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>.`
         : 'Add PDFs, photos, videos and links and put the pages in order. Everything is prepared and stored in this browser.'}</p>
     </header>
     ${localNotice()}
@@ -694,7 +704,7 @@ export async function upload(main) {
         </div>
         <fieldset class="field">
           <legend class="vh">Permissions</legend>
-          <label class="toggle"><span>Allow download<small>Readers can save the publication as a PDF, and the original file when it is a single PDF or a video.</small></span><input type="checkbox" name="allowDownload" checked></label>
+          <label class="toggle"><span>Allow download<small>Readers can save a PDF, or your original file.</small></span><input type="checkbox" name="allowDownload" checked></label>
           <label class="toggle"><span>Allow sharing<small>Show share links and embed code.</small></span><input type="checkbox" name="allowShare" checked></label>
         </fieldset>
         ${publishTeams.length ? `<div class="field"><label for="pubto">Publish to</label>
@@ -1555,6 +1565,17 @@ export async function me(main) {
   box.setAttribute('aria-busy', 'false');
   const pro = hasPro(user, team?.team_id);
   const proTag = pro ? '' : ' <span class="tag-pro">Pro</span>';
+  // The less used actions, folded into one menu. Nothing to offer (a team viewer's draft): no menu.
+  const moreMenu = (p) => {
+    const items = [
+      p.status !== 'draft' && `<button class="btn btn--small" type="button" data-promo>Promo kit${proTag}</button>`,
+      p.status !== 'draft' && p.kind !== 'video' && `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF${proTag}</a>`,
+      !team && ownedTeam && p.price == null && !p.teamId && '<button class="btn btn--small" type="button" data-to-team>Move to team</button>',
+      team && teamRole === 'owner' && '<button class="btn btn--small" type="button" data-out-team>Move out of team</button>',
+      (!team || teamRole === 'owner' || (teamRole === 'editor' && p.createdBy === user.id)) && `<button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>`,
+    ].filter(Boolean).join('');
+    return items && `<details class="more-menu"><summary class="btn btn--small">More<span class="vh"> actions for ${esc(p.title)}</span>${icon('chevron-down')}</summary><div class="more-menu__body">${items}</div></details>`;
+  };
   const row = (p) => `
     <li class="mine__item" data-id="${esc(p.id)}">
       <a class="mine__cover" href="#/doc/${esc(p.id)}" tabindex="-1" aria-hidden="true">${coverHtml(p)}</a>
@@ -1567,11 +1588,7 @@ export async function me(main) {
           ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
           ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
           <a class="btn btn--small" href="#/dashboard/stats/${esc(p.id)}">Statistics</a>
-          ${p.status !== 'draft' ? `<button class="btn btn--small" type="button" data-promo>Promo kit${proTag}</button>` : ''}
-          ${p.status !== 'draft' && p.kind !== 'video' ? `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF${proTag}</a>` : ''}
-          ${!team && ownedTeam && p.price == null && !p.teamId ? '<button class="btn btn--small" type="button" data-to-team>Move to team</button>' : ''}
-          ${team && teamRole === 'owner' ? '<button class="btn btn--small" type="button" data-out-team>Move out of team</button>' : ''}
-          ${!team || teamRole === 'owner' || (teamRole === 'editor' && p.createdBy === user.id) ? `<button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>` : ''}
+          ${moreMenu(p)}
         </div>
         <form class="form mine__form" hidden novalidate>
           <div class="field"><label for="t-${esc(p.id)}">Title</label><input id="t-${esc(p.id)}" name="title" type="text" maxlength="140" required value="${esc(p.title)}"></div>
@@ -1582,7 +1599,7 @@ export async function me(main) {
             <label class="toggle"><span>Allow download<small>${p.hasOriginal ? 'Readers can save it as a PDF and download the original file.' : 'Readers can save it as a PDF.'}</small></span><input type="checkbox" name="allowDownload" ${p.allowDownloadSetting ? 'checked' : ''}></label>
             <label class="toggle"><span>Allow sharing</span><input type="checkbox" name="allowShare" ${p.allowShare ? 'checked' : ''}></label>
           </fieldset>
-          ${visibilityField(p.visibility, formUser)}
+          ${visibilityField(p.visibility, formUser, true)}
           <p class="form-error" role="alert" hidden></p>
           <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Save</button><button class="btn btn--small" type="button" data-cancel>Cancel</button></div>
         </form>

@@ -62,7 +62,7 @@ export function createSorter(host, opts) {
         <button type="button" class="btn btn--small" data-selclear>Clear</button>
       </div>
     </div>
-    <p class="meta sorter-help">Drag pages to reorder (on touch screens, press and hold first). Or focus a page, press Space, move it with the arrow keys and press Space again. Pages are shown as they pair up in the book.</p>
+    <p class="meta sorter-help">Drag to reorder (press and hold first on a touch screen), or press Space on a page and use the arrow keys.</p>
     <div class="sorter" role="list" aria-label="Pages"></div>
     <p class="vh" aria-live="assertive" data-live></p>`;
   const box = $('.sorter', host);

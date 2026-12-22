@@ -176,57 +176,59 @@ if (account) {
   });
 }
 
-// Header menus. Each item: [icon, title, line, link, new?]. `true` last shows a New tag; take it off after a while.
+// Header menus: names only, in short groups. Each item: [icon, title, link, new?]. `true` last shows a New tag; take it off after a while.
 const MENUS = {
   product: {
-    cols: [{ title: 'What you can do', wide: true, items: [
-      ['book', 'Flipbooks', 'Turn a PDF or photos into pages that turn', '#/features'],
-      ['expand', 'Full screen reading', 'A clean reader with zoom and scroll mode', '#/features'],
-      ['search', 'Search and read as text', 'Find a word in a PDF book, or read it plain', '#/help/pdf-text', true],
-      ['lock', 'Password books', 'Share with clients or members, no account', '#/help/book-password', true],
-      ['code', 'Embed', 'Put the reader on your own website', '#/help/embed'],
-      ['chart', 'Statistics', 'Readers, pages read and links clicked', '#/help/link-clicks', true],
-      ['link', 'Clickable links', 'To your shop, or kept from your PDF', '#/help/links'],
-      ['play', 'Video and media', 'YouTube, Vimeo and your own video', '#/help/file-types'],
-      ['image', 'Promo kit', 'Share images made from your cover', '#/help/promo-kit'],
-      ['play', 'GIF maker', 'Animated GIFs of your pages for posts', '#/help/gif'],
-      ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
-      ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
-      ['user', 'Who can see it', 'Public, unlisted, password or private', '#/help/visibility'],
-      ['text', 'Your branding', 'Your logo, colours and back cover', '#/help/branding'],
-      ['accessibility', 'Accessibility settings', 'Bigger text, contrast and less motion', '#a11y', true],
-      ['tag', 'Digital sales', 'Sell with a free preview, paid by Stripe', '#/help/sell'],
+    cols: [{ title: 'Make', items: [
+      ['book', 'Flipbooks', '#/features'],
+      ['play', 'Video and media', '#/help/file-types'],
+      ['link', 'Clickable links', '#/help/links'],
+      ['grid', 'Collections', '#/help/collections'],
+      ['text', 'Your branding', '#/help/branding'],
+    ] }, { title: 'Share', items: [
+      ['code', 'Embed', '#/help/embed'],
+      ['qr', 'QR codes', '#/help/share-link'],
+      ['image', 'Promo kit', '#/help/promo-kit'],
+      ['play', 'GIF maker', '#/help/gif'],
+      ['tag', 'Digital sales', '#/help/sell'],
+    ] }, { title: 'For your readers', items: [
+      ['expand', 'Full screen reading', '#/features'],
+      ['search', 'Search and read as text', '#/help/pdf-text', true],
+      ['accessibility', 'Accessibility settings', '#a11y', true],
+      ['lock', 'Password books', '#/help/book-password', true],
+      ['user', 'Who can see it', '#/help/visibility'],
+      ['chart', 'Statistics', '#/help/link-clicks', true],
     ] }, { title: 'Works with', items: [
-      ['code', 'WordPress', 'Embed in a post or page', '#/help/embed-wordpress'],
-      ['code', 'Squarespace', 'Embed with a Code block', '#/help/embed-squarespace'],
-      ['code', 'Wix', 'Embed with Embed HTML', '#/help/embed-wix'],
-      ['code', 'Shopify', 'Embed on any page', '#/help/embed-shopify'],
+      ['code', 'WordPress', '#/help/embed-wordpress'],
+      ['code', 'Squarespace', '#/help/embed-squarespace'],
+      ['code', 'Wix', '#/help/embed-wix'],
+      ['code', 'Shopify', '#/help/embed-shopify'],
     ] }],
     more: ['See every feature', '#/features'],
   },
   cases: {
     cols: [{ title: 'Use cases', wide: true, items: [
-      ['book', 'Magazines and zines', 'A home on the web for every issue', '#/use-cases/magazines'],
-      ['tag', 'Catalogues and lookbooks', 'Browse the season, buy in one click', '#/use-cases/catalogues'],
-      ['fork', 'Menus and recipe books', 'Flip through on any phone', '#/use-cases/food'],
-      ['image', 'Portfolios', 'Show work as a sequence', '#/use-cases/portfolios'],
-      ['home', 'Property brochures', 'Open from any listing', '#/use-cases/property'],
-      ['cap', 'Schools and newsletters', 'Prospectuses and yearbooks', '#/use-cases/schools'],
-      ['chart', 'Reports and proposals', 'One link for every client', '#/use-cases/reports'],
-      ['text', 'Ebooks and paid guides', 'Give it away or sell it', '#/use-cases/ebooks'],
-      ['qr', 'Event programmes', 'A QR code at the door', '#/use-cases/events'],
-      ['search', 'Handbooks and training', 'Easy to find and search', '#/use-cases/handbooks'],
-      ['pin', 'Travel guides', 'Itineraries and city guides', '#/use-cases/travel'],
-      ['grid', 'Weddings and albums', 'Share the day with family', '#/use-cases/weddings'],
+      ['book', 'Magazines and zines', '#/use-cases/magazines'],
+      ['tag', 'Catalogues and lookbooks', '#/use-cases/catalogues'],
+      ['fork', 'Menus and recipe books', '#/use-cases/food'],
+      ['image', 'Portfolios', '#/use-cases/portfolios'],
+      ['home', 'Property brochures', '#/use-cases/property'],
+      ['cap', 'Schools and newsletters', '#/use-cases/schools'],
+      ['chart', 'Reports and proposals', '#/use-cases/reports'],
+      ['text', 'Ebooks and paid guides', '#/use-cases/ebooks'],
+      ['qr', 'Event programmes', '#/use-cases/events'],
+      ['search', 'Handbooks and training', '#/use-cases/handbooks'],
+      ['pin', 'Travel guides', '#/use-cases/travel'],
+      ['grid', 'Weddings and albums', '#/use-cases/weddings'],
     ] }],
     more: ['Read the guides', '#/resources'],
   },
   help: {
     cols: [{ title: 'Help', items: [
-      ['search', 'Help center', 'Search every answer', '#/help'],
-      ['flag', 'Getting started', 'Your first account and book', '#/help/topic/start'],
-      ['share', 'Sharing and embedding', 'Links, embeds and QR codes', '#/help/topic/sharing'],
-      ['help', 'Troubleshooting', 'When something will not load', '#/help/topic/trouble'],
+      ['search', 'Help center', '#/help'],
+      ['flag', 'Getting started', '#/help/topic/start'],
+      ['share', 'Sharing and embedding', '#/help/topic/sharing'],
+      ['help', 'Troubleshooting', '#/help/topic/trouble'],
     ] }],
     more: ['Step-by-step guides', '#/resources'],
   },
@@ -238,7 +240,7 @@ document.querySelectorAll('[data-menu]').forEach((panel) => {
   panel.innerHTML = `<div class="nav-menu">
     ${m.cols.map((c) => `<div class="nav-menu__col${c.wide ? ' nav-menu__col--wide' : ''}">
       <p class="nav-menu__title">${c.title}</p>
-      <div class="nav-menu__items">${c.items.map(([ic, t, line, href, fresh]) => `<a ${href === '#a11y' ? 'href="#/features" data-a11y-open' : `href="${href}"`}>${icon(ic)}<span><b>${t}${fresh ? ' <span class="tag-pro">New</span>' : ''}</b><span>${line}</span></span></a>`).join('')}</div>
+      <div class="nav-menu__items">${c.items.map(([ic, t, href, fresh]) => `<a ${href === '#a11y' ? 'href="#/features" data-a11y-open' : `href="${href}"`}>${icon(ic)}<b>${t}${fresh ? ' <span class="tag-pro">New</span>' : ''}</b></a>`).join('')}</div>
     </div>`).join('')}
     </div>
     <a class="nav-menu__more" href="${m.more[1]}">${m.more[0]}${icon('arrow-right')}</a>`;
@@ -282,6 +284,14 @@ document.querySelectorAll('.nav-drop').forEach((drop) => {
   drop.querySelectorAll('.nav-drop__panel a').forEach((a) => a.addEventListener('click', () => set(false)));
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.nav-drop')) closeDrops(); });
+// "More" menus in the Dashboard: a choice, a click elsewhere or Escape closes them.
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('.more-menu[open]').forEach((m) => { if (!m.contains(e.target) || e.target.closest('.more-menu__body .btn')) m.open = false; });
+});
+document.addEventListener('keydown', (e) => {
+  const m = e.key === 'Escape' && document.querySelector('.more-menu[open]');
+  if (m) { m.open = false; m.querySelector('summary').focus(); }
+});
 
 // Mobile menu (960px and below): one button shows the links the header has no room for.
 const navToggle = $('#nav-toggle');
@@ -314,12 +324,6 @@ if (navToggle && mobileNav) {
   matchMedia('(min-width: 961px)').addEventListener('change', syncMobileNav);
   window.addEventListener('resize', syncMobileNav);
   window.addEventListener('pw:a11y', syncMobileNav);
-}
-
-// Footer copy depends on where publications are stored.
-const footerNote = $('#footer-note');
-if (footerNote && cloudMode) {
-  footerNote.textContent = 'An open flipbook publisher. Pages are prepared in your browser and published to the shelf, where anyone can read them. Only you can edit or delete yours.';
 }
 
 // replaceState (used by the reader to remember the page) does not fire hashchange, so

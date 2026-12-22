@@ -3,7 +3,8 @@
 //
 // A row is { label, free, starter, pro, team } plus optional keys:
 //   card  the short line for the plan cards, shown on the first plan that has the row (or whose
-//         value changes). A string, or a function of the value. Rows without it show only in the table.
+//         value changes). A string, or a function of the value. Rows without it show only in the table,
+//         so keep a card to about six lines.
 //   fresh true shows a New tag beside the feature. Take it off after a while.
 //   soon  true when the feature is promised but not built yet. Every cell that differs from the
 //         Free cell (the baseline that exists today) shows a "Coming soon" tag. When the feature
@@ -24,26 +25,26 @@ export const PLAN_FEATURES = [
     // 0022_paid_features.sql: new videos need Starter; js/views.js addFiles()
     { label: 'Video pages and standalone video', free: false, starter: true, pro: true, team: true, card: 'Video pages and standalone video' },
     // js/embeds.js:26-33 (providers), js/reader.js embed pages
-    { label: 'Link pages: YouTube, Vimeo, Instagram, TikTok, X, Spotify, SoundCloud', ...ALL, card: 'Link pages for YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud' },
+    { label: 'Link pages: YouTube, Vimeo, Instagram, TikTok, X, Spotify, SoundCloud', ...ALL },
     // js/views.js editPages(), js/sorter.js
-    { label: 'Page editor: reorder, add and remove pages', ...ALL, card: 'Reorder, add and remove pages after publishing' },
+    { label: 'Page editor: reorder, add and remove pages', ...ALL },
     // js/config.js fileLimitMb(); storage buckets (0001, 0006) cap every plan at 50 MB for now
-    { label: 'Largest file', free: mb('free'), starter: mb('starter'), pro: mb('pro'), team: mb('team'), card: (v) => `Files up to ${v} each` },
+    { label: 'Largest file', free: mb('free'), starter: mb('starter'), pro: mb('pro'), team: mb('team') },
   ] },
   { section: 'Reading', rows: [
     // js/reader.js (page-flip; vertical mode at :192; zoom :218; panels :222-228; sound :194; fullscreen :195)
-    { label: 'Page-turn reader', ...ALL, card: 'Page-turn reader with scroll mode, zoom and full screen' },
+    { label: 'Page-turn reader', ...ALL, card: 'Page-turn reader for every screen' },
     { label: 'Vertical scroll mode', ...ALL },
     { label: 'Zoom', ...ALL },
     { label: 'Full screen', ...ALL },
     { label: 'Page overview and contents', ...ALL },
     // js/booktext.js, 0019_page_text.sql (PDF pages with real text)
-    { label: 'Search inside PDF books, and read them as text', ...ALL, card: 'Search inside PDF books, and read them as text', fresh: true },
+    { label: 'Search inside PDF books, and read them as text', ...ALL, card: 'Search inside PDF books', fresh: true },
     { label: 'Page-turn sound', ...ALL },
     // js/reader.js, localStorage pw:last
     { label: 'Continue reading where you stopped', ...ALL },
     // js/a11y.js
-    { label: 'Accessibility settings: text size, contrast, less motion', ...ALL, card: 'Accessibility settings for every reader', fresh: true },
+    { label: 'Accessibility settings: text size, contrast, less motion', ...ALL, card: 'Accessibility settings', fresh: true },
     // index.html:5 viewport; reader shows one page on phones
     { label: 'Phones and tablets', ...ALL },
   ] },
@@ -56,9 +57,9 @@ export const PLAN_FEATURES = [
     // js/share.js:14-19
     { label: 'Social share buttons', ...ALL },
     // js/gif.js gifMaker(): Pro and Team, checked in the browser, where GIFs are made
-    { label: 'GIF maker', free: false, starter: false, pro: true, team: true, card: 'GIF maker for social posts' },
+    { label: 'GIF maker', free: false, starter: false, pro: true, team: true, card: 'GIF maker and promo kit' },
     // js/views.js:1359 (Pro and Team only), js/promo.js:121
-    { label: 'Promo kit: square and story images', free: false, starter: false, pro: true, team: true, card: 'Promo kit: share images for social posts' },
+    { label: 'Promo kit: square and story images', free: false, starter: false, pro: true, team: true },
     // js/download.js; allow_download is an owner setting (js/cloud.js:425)
     { label: 'Let readers download the PDF or original', ...ALL },
   ] },
@@ -67,13 +68,13 @@ export const PLAN_FEATURES = [
     // 0007_plans.sql:29-33: unlisted needs Starter, Pro or Team
     { label: 'Unlisted publications', free: false, starter: true, pro: true, team: true, card: 'Unlisted publications' },
     // 0020_book_passwords.sql: a password needs Pro or Team
-    { label: 'Password-protected publications', free: false, starter: false, pro: true, team: true, card: 'Password-protected publications', fresh: true },
+    { label: 'Password-protected publications', free: false, starter: false, pro: true, team: true, card: 'Password and private publications', fresh: true },
     // 0007_plans.sql:34-37: private needs Pro or Team
-    { label: 'Private publications', free: false, starter: false, pro: true, team: true, card: 'Private publications' },
+    { label: 'Private publications', free: false, starter: false, pro: true, team: true },
   ] },
   { section: 'Readers and shelves', rows: [
     // 0010_page_links.sql:77: free is refused; js/dashboard.js:497
-    { label: 'Clickable links and page jumps', free: false, starter: true, pro: true, team: true, card: 'Clickable links and page jumps, including the ones in your PDF' },
+    { label: 'Clickable links and page jumps', free: false, starter: true, pro: true, team: true, card: 'Clickable links on your pages' },
     // js/leave.js, 0023_link_safety.sql
     { label: 'Notice and reports for links to other websites', ...ALL },
     // js/cloud.js:516 (allow_comments), js/pins.js, js/reader.js:188
@@ -85,40 +86,40 @@ export const PLAN_FEATURES = [
   ] },
   { section: 'Selling', rows: [
     // js/dashboard.js sales, js/cloud.js setPrice, 0022_paid_features.sql: a new or changed price needs Pro or Team
-    { label: 'Sell publications with Stripe', free: false, starter: false, pro: true, team: true, card: 'Sell publications through your own Stripe account' },
+    { label: 'Sell publications with Stripe', free: false, starter: false, pro: true, team: true, card: 'Sell publications with your own Stripe account' },
     // supabase/functions/pw-checkout/index.ts:85, js/dashboard.js sales()
     { label: 'Pagewright fee on each sale', free: false, starter: false, pro: '5% + card fee', team: '5% + card fee' },
   ] },
   { section: 'Insights', rows: [
     // js/views.js hasPro(): shown to the publisher only, limited by the site
-    { label: 'View counts', free: false, starter: false, pro: true, team: true, card: 'View counts' },
+    { label: 'View counts', free: false, starter: false, pro: true, team: true, card: 'View counts and readers on every page' },
     // 0008_stats.sql:123: free 0 days, starter 30, others 3650
-    { label: 'Readers over time', free: false, starter: '30 days', pro: 'All time', team: 'All time', card: (v) => (v === '30 days' ? 'Reader statistics for the last 30 days' : 'Reader statistics, all time') },
+    { label: 'Readers over time', free: false, starter: '30 days', pro: 'All time', team: 'All time', card: (v) => (v === '30 days' ? 'Reader statistics for 30 days' : '') },
     // 0008_stats.sql:130-131: avg pages and seconds from starter
     { label: 'Pages and time per reader', free: false, starter: true, pro: true, team: true },
     // 0008_stats.sql:124,143,147: full_stats is pro and team
-    { label: 'Readers on every page', free: false, starter: false, pro: true, team: true, card: 'Readers on every page and where they stop' },
+    { label: 'Readers on every page', free: false, starter: false, pro: true, team: true },
     { label: 'Where readers stop', free: false, starter: false, pro: true, team: true },
     // 0021_link_clicks.sql: link_stats() refuses other plans
-    { label: 'Clicks on each link', free: false, starter: false, pro: true, team: true, card: 'Clicks on each link in your pages', fresh: true },
+    { label: 'Clicks on each link', free: false, starter: false, pro: true, team: true, card: 'Clicks on each link', fresh: true },
     // js/dashboard.js stats(): the Download CSV button shows whenever getStats data does (starter and up), and exports only what the page shows
     { label: 'Download statistics as CSV', free: false, starter: true, pro: true, team: true },
   ] },
   { section: 'Branding', rows: [
     // js/dashboard.js branding(), js/reader.js (accentStyle, backPage), 0015_branding.sql: plan check in a trigger, read through owner_branding()
-    { label: 'Your own back cover', free: false, starter: false, pro: true, team: true, card: 'Your own back cover' },
-    { label: 'No Pagewright mark', free: false, starter: false, pro: true, team: true, card: 'No Pagewright mark' },
-    { label: 'Your logo and colours in the reader', free: false, starter: false, pro: true, team: true, card: 'Your logo and colours in the reader' },
+    { label: 'Your own back cover', free: false, starter: false, pro: true, team: true },
+    { label: 'No Pagewright mark', free: false, starter: false, pro: true, team: true },
+    { label: 'Your logo and colours in the reader', free: false, starter: false, pro: true, team: true, card: 'Your own logo, with no Pagewright mark' },
   ] },
   { section: 'Team', rows: [
     // js/dashboard.js team() and plan(), 0017_teams.sql, 0018_team_billing.sql: seat_limit follows what the subscription pays for (5 to 25)
-    { label: 'Members', free: '1', starter: '1', pro: '1', team: '5 included, up to 25', card: (v) => (v === '1' ? '' : 'Up to 25 members: 5 included, then $15 a month each') },
+    { label: 'Members', free: '1', starter: '1', pro: '1', team: '5 included, up to 25', card: (v) => (v === '1' ? '' : 'Up to 25 members, 5 included') },
     { label: 'Editor and viewer roles', free: false, starter: false, pro: false, team: true, card: 'Editor and viewer roles' },
     { label: 'Shared library and team profile', free: false, starter: false, pro: false, team: true, card: 'Shared library and team profile' },
   ] },
   { section: 'Account and support', rows: [
     // js/cloud.js (Stripe subscriptions), js/dashboard.js plan(). Team is paid by card too, once 0018 is run (otherwise the Pricing page shows Contact us).
-    { label: 'Pay by card, monthly or yearly', free: false, starter: true, pro: true, team: true, card: (v) => (v === true ? 'Pay by card, monthly or yearly, and cancel any time' : '') },
+    { label: 'Pay by card, monthly or yearly', free: false, starter: true, pro: true, team: true },
     { label: 'Manage billing and invoices', free: false, starter: true, pro: true, team: true },
     // js/account.js, supabase/migrations/0016_account_deletion.sql
     { label: 'Export your data', free: true, starter: true, pro: true, team: true },
@@ -127,6 +128,9 @@ export const PLAN_FEATURES = [
     { label: 'Support', free: 'Help center', starter: 'Email', pro: 'Email', team: 'Priority email', card: (v) => (v === 'Priority email' ? 'Priority email support' : v === 'Email' ? 'Email support' : '') },
   ] },
 ];
+
+/** True when every plan has the same: the Compare table folds these rows away until asked. */
+export const isShared = (row) => PLAN_IDS.every((id) => row[id] === row.free);
 
 /** True when this cell is a promise not built yet: the row is marked soon and the cell goes beyond Free. */
 export const isSoon = (row, planId) => !!row.soon && !!row[planId] && row[planId] !== row.free;

@@ -328,7 +328,7 @@ export async function stats(main, pubId = null) {
       ${pub ? '<p class="kicker"><a href="#/dashboard/stats">All publications</a></p>' : team ? '<p class="kicker">Team library</p>' : ''}
       <h1>${esc(title)}</h1>
       ${data ? '<p class="dash__actions"><button class="btn btn--small" type="button" data-csv>Download CSV</button></p>' : ''}
-      <p>${data ? `Readers are visits to the reader that turned to at least one page. ${team ? 'Visits by people in the team are not counted.' : 'Your own visits are not counted.'}` : 'Your publications are counted as people read them.'}</p>
+      <p>${data ? `A reader is a visit that turned at least one page. ${team ? 'Visits by people in the team are not counted.' : 'Your own visits are not counted.'}` : 'Your publications are counted as people read them.'}</p>
     </header>
     ${rangeBar}
     ${tiles.length ? `<dl class="tiles">${tiles.map(([k, v]) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
