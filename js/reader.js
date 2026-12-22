@@ -11,6 +11,7 @@
 // Deep zoom: above 150% the visible pages swap to their full-resolution originals (image file,
 // or the page rendered from the source PDF) and release them when zooming out or moving away.
 import { PageFlip } from '../vendor/page-flip/page-flip.module.js';
+import { softShadows } from './pageshadow.js';
 import { openPdf, renderPage, getOutline, canvasToBlob } from './pdf.js';
 import { BookText } from './booktext.js';
 import { icon, esc, siteBase, prefersReducedMotion, a11yOpener, $, $$ } from './ui.js';
@@ -544,6 +545,7 @@ export class Reader {
     this.hasBack = this.n > 2 && this.n % 2 === 1;
     if (this.hasBack) els.push(this.backPage());
     this.flip.loadFromHTML(els);
+    softShadows(this.flip);
     this.applyBookWidth();
     // page-flip keeps listening to window resizes while vertical mode hides it: ignore those.
     this.flip.on('flip', (e) => { if (this.mode === 'horizontal') this.onPage(e.data); });

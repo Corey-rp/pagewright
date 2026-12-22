@@ -1,6 +1,7 @@
 // A small page-turning book for the home page: it can open itself, turn its own pages, and be
 // dragged. Used by the stage at the top and by "Try it with your own PDF".
 import { prefersReducedMotion } from './ui.js';
+import { softShadows } from './pageshadow.js';
 
 const TURN_MS = 950;      // one leaf
 const REST_MS = 3500;     // between leaves
@@ -243,6 +244,7 @@ export function mountBook(host, { pages, ratio = 3 / 4, autoplay = false, openOn
     try { f.loadFromHTML(leaves); } finally { window.requestAnimationFrame = real; }
     flip = f;
     render = f.getRender();
+    softShadows(f);
     pace();
     place(at());
     f.on('flip', () => { if (dead) return; place(at()); report(); });
