@@ -78,9 +78,8 @@ export function openLink(url, { pub = null, owner = null, onOpen } = {}) {
       return;
     }
     go.hidden = false;
-    go.classList.toggle('btn--primary', verdict === 'ok');
-    state.textContent = verdict === 'ok' ? 'No known problems found. Still take care with passwords and payments.'
-      : cloudMode ? 'We could not check this link. Only open it if you trust it.' : '';
+    // 'unknown' is the usual answer while the Google lookup is not in use, so it makes no claim.
+    state.textContent = verdict === 'ok' ? 'No known problems found. Still take care with passwords and payments.' : 'Only open it if you trust it.';
   };
   if (!cloudMode) { show(''); return; }
   // A slow check never keeps a reader waiting, but a warning that arrives late still counts.

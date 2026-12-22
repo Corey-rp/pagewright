@@ -75,7 +75,7 @@ export const PLAN_FEATURES = [
     // 0010_page_links.sql:77: free is refused; js/dashboard.js:497
     { label: 'Clickable links and page jumps', free: false, starter: true, pro: true, team: true, card: 'Clickable links and page jumps, including the ones in your PDF' },
     // js/leave.js, 0023_link_safety.sql
-    { label: 'Link safety checks', ...ALL },
+    { label: 'Notice and reports for links to other websites', ...ALL },
     // js/cloud.js:516 (allow_comments), js/pins.js, js/reader.js:188
     { label: 'Comments and pinned notes', ...ALL, card: 'Comments and pinned notes' },
     // 0009_collections.sql:122-125: free holds 3, others unlimited

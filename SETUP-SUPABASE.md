@@ -292,7 +292,9 @@ Run `supabase/migrations/0022_paid_features.sql` in the SQL Editor, after 0021. 
 
 ## Link safety (0023 and pw-links)
 
-Checks publishers' web links against Google's Web Risk lists when they are added and again when a reader opens one (an answer is kept for a day). Do these in order; until they are done, links still open, with a notice saying they could not be checked.
+Readers see where a link goes before it opens and can report it, and you can block a website. With a Google key it also checks links against Google's Web Risk lists when they are added and again when a reader opens one (an answer is kept for a day).
+
+**State on December 22, 2026:** steps 1 to 4 are done, but Google answers 403 until its billing account has received a one-time prepayment, so the site runs without the lookup and its pages do not promise one. If Google starts answering, the checks begin by themselves; then the Features, Help and Pricing texts can mention them. To stop links being sent to Google at all, delete the `WEB_RISK_KEY` secret (and the Google entry in the privacy policy).
 
 1. Run `supabase/migrations/0023_link_safety.sql` in the SQL Editor, after 0022. It is safe to run again and changes nothing outside the `pagewright` schema.
 2. In Google Cloud, choose or create a project with billing on, and enable the **Web Risk API**. Under **APIs & Services > Credentials** create an API key and restrict it to the Web Risk API. The first 100,000 lookups a month are free; the database stops at 3,000 a day, so this use stays below that. A budget alert in Google Cloud is still a good idea.
@@ -304,7 +306,7 @@ To test it, add the link `http://testsafebrowsing.appspot.com/s/malware.html` (a
 Reports and blocking, in the SQL Editor:
 
 - `select * from pagewright.link_report_list;` shows what readers reported.
-- `select pagewright.block_site('example.com');` blocks a site and everything under it.
+- `select pagewright.block_site('example.com');` blocks a site and everything under it. This works without Google.
 - `select pagewright.unblock_site('example.com');` undoes that.
 
 Google looks at the link itself. A short link (bit.ly and similar) can hide a dangerous site behind it.
