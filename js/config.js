@@ -11,19 +11,18 @@
 // secret key in this file.
 
 export const SUPABASE_URL = 'https://lylnqnxtxrsxdeoezpji.supabase.co';
+// Large uploads go here first: Supabase's direct storage address is faster than SUPABASE_URL for them.
+export const STORAGE_URL = SUPABASE_URL.replace('.supabase.co', '.storage.supabase.co');
 export const SUPABASE_ANON_KEY = 'sb_publishable_bbX4kIuumpKW0OC87unH3Q_7uV1jTqN';
 
 // Upload limits in cloud mode, in MB per file.
-// PLAN_FILE_MB is what each plan is meant to allow. SERVER_MAX_FILE_MB is what the storage buckets
-// really accept (50 MB on the Supabase free plan, set by file_size_limit in the migrations).
-// fileLimitMb() is the smaller of the two: the number to show and to enforce. To offer more,
-// raise the buckets (supabase/migrations/0014_file_limits.sql) and then SERVER_MAX_FILE_MB.
-export const PLAN_FILE_MB = { free: 50, starter: 100, pro: 500, team: 500 };
-export const SERVER_MAX_FILE_MB = 50;
+// PLAN_FILE_MB is what each plan allows; supabase/migrations/0024_bigger_files.sql holds the same
+// numbers and enforces them. SERVER_MAX_FILE_MB is what the storage buckets accept (also set there).
+// fileLimitMb() is the smaller of the two: the number to show and to check in the browser.
+// On a free Supabase plan, where storage stops at 50 MB, set SERVER_MAX_FILE_MB to 50.
+export const PLAN_FILE_MB = { free: 50, starter: 100, pro: 250, team: 250 };
+export const SERVER_MAX_FILE_MB = 250;
 export const fileLimitMb = (plan) => Math.min(PLAN_FILE_MB[plan] ?? PLAN_FILE_MB.free, SERVER_MAX_FILE_MB);
-
-// The most any plan can upload today, in bytes.
-export const MAX_FILE_BYTES = SERVER_MAX_FILE_MB * 1024 * 1024;
 
 // Largest file accepted in local-only mode (it stays in this browser's storage).
 export const MAX_LOCAL_FILE_BYTES = 150 * 1024 * 1024;

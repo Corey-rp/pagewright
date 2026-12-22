@@ -28,8 +28,8 @@ export const PLAN_FEATURES = [
     { label: 'Link pages: YouTube, Vimeo, Instagram, TikTok, X, Spotify, SoundCloud', ...ALL },
     // js/views.js editPages(), js/sorter.js
     { label: 'Page editor: reorder, add and remove pages', ...ALL },
-    // js/config.js fileLimitMb(); storage buckets (0001, 0006) cap every plan at 50 MB for now
-    { label: 'Largest file', free: mb('free'), starter: mb('starter'), pro: mb('pro'), team: mb('team') },
+    // js/config.js fileLimitMb(); 0024_bigger_files.sql
+    { label: 'Largest file', free: mb('free'), starter: mb('starter'), pro: mb('pro'), team: mb('team'), card: (v) => (v === mb('free') ? '' : `Files up to ${v}`) },
   ] },
   { section: 'Reading', rows: [
     // js/reader.js (page-flip; vertical mode at :192; zoom :218; panels :222-228; sound :194; fullscreen :195)

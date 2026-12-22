@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0023 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0024 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -976,6 +976,103 @@ async function main() {
     const l = (await root_('select url, reports::int, reasons, publications, publishers, blocked from pagewright.link_report_list')).rows;
     eq(l.map((x) => [x.url, x.reports, x.reasons, x.publications, x.blocked]), [[GOOD, 1, 'scam', 'Safe', false]]);
     ok(!/\d+\.\d+/.test((await root_('select who from pagewright.link_reports')).rows[0].who), 'no address kept');
+  });
+
+  // ---------------------------------------------------------------- 0024 bigger files
+  const MB = 1048576;
+  const setPlan = (who, p) => root_('update pagewright.profiles set plan = $2 where id = $1', [U[who].id, p]);
+  const put = (who, bucket, name, meta) => as(who, 'insert into storage.objects (bucket_id, name, metadata) values ($1, $2, $3)', [bucket, name, JSON.stringify(meta)]);
+  const refused = (who, bucket, name, meta) => denied(who, 'insert into storage.objects (bucket_id, name, metadata) values ($1, $2, $3)', [bucket, name, JSON.stringify(meta)], /row-level security/);
+  await test('0024 runs a second time, and both buckets take 250 MB', async () => {
+    await db.exec(readFileSync(join(migDir, '0024_bigger_files.sql'), 'utf8'));
+    eq((await root_("select id, file_size_limit::int as n from storage.buckets where id like 'pagewright-%' order by id")).rows, [{ id: MEDIA, n: 250 * MB }, { id: PRIV, n: 250 * MB }]);
+    eq((await root_("select count(*)::int as n from pg_policies where policyname = 'pagewright_plan_file_size'")).rows[0].n, 1);
+  });
+  await test('bigger files: each plan has its size, in both buckets, before the upload starts', async () => {
+    const book = uuid(910); let n = 0;
+    const path = () => `${U.lockO.id}/${book}/big-${++n}.mp4`;
+    for (const [plan, mb] of [['free', 50], ['starter', 100], ['pro', 250], ['team', 250]]) {
+      await setPlan('lockO', plan);
+      for (const bucket of [MEDIA, PRIV]) {
+        await put('lockO', bucket, path(), { contentLength: mb * MB, mimetype: 'video/mp4' });
+        await refused('lockO', bucket, path(), { contentLength: mb * MB + 1, mimetype: 'video/mp4' });
+        await refused('lockO', bucket, path(), { size: mb * MB + 1 });
+      }
+    }
+    await setPlan('lockO', 'free');
+    await put('lockO', MEDIA, path(), { mimetype: 'image/webp' }); // no size given yet: storage asks again with the real one
+    await refused('lockO', MEDIA, path(), { contentLength: 10, size: 60 * MB }); // the larger number counts
+    await refused('lockO', MEDIA, path(), { contentLength: 'lots' }).catch(async () => { throw new Error('a size that is no number must be refused'); });
+    await refused('lockO', MEDIA, path(), { contentLength: 1e30 });
+    await refused('lockO', MEDIA, `not-an-id/x/a.mp4`, { contentLength: 60 * MB });
+    await refused('ed1', MEDIA, path(), { contentLength: 60 * MB }); // someone else's folder
+    await denied(null, 'select pagewright.upload_fits($1, $2)', ['x', '{}'], /permission denied/);
+  });
+  // Storage names each request in this setting; a pre-signed link reports the size of the request, not of the file.
+  const during = async (operation, fn) => { await root_("select set_config('storage.operation', $1, false)", [operation]); try { await fn(); } finally { await root_("select set_config('storage.operation', '', false)"); } };
+  await test('bigger files: no pre-signed upload links, which would skip the size check', async () => {
+    await setPlan('lockO', 'pro');
+    for (const bucket of [MEDIA, PRIV]) for (const meta of [{ contentLength: 2 }, {}]) {
+      await during('storage.object.sign_upload_url', () => refused('lockO', bucket, `${U.lockO.id}/${uuid(910)}/signed.mp4`, meta));
+    }
+    await during('storage.object.upload', () => put('lockO', MEDIA, `${U.lockO.id}/${uuid(910)}/usual.mp4`, { contentLength: 200 * MB }));
+    await during('storage.tus.upload.create', () => put('lockO', PRIV, `${U.lockO.id}/${uuid(910)}/pieces.mp4`, { contentLength: 200 * MB }));
+  });
+  await test('bigger files: other buckets are left alone', async () => {
+    await root_("insert into storage.buckets (id, name) values ('other-app', 'other-app')");
+    await db.exec("create policy other_app_insert on storage.objects for insert to authenticated with check (bucket_id = 'other-app')");
+    await put('lockO', 'other-app', 'whatever/huge.bin', { contentLength: 4000 * MB });
+    await during('storage.object.sign_upload_url', () => put('lockO', 'other-app', 'whatever/signed.bin', { contentLength: 2 }));
+    await db.exec("drop policy other_app_insert on storage.objects; delete from storage.objects where bucket_id = 'other-app'; delete from storage.buckets where id = 'other-app'");
+  });
+  await test('bigger files: what is already there stays after moving to a smaller plan, and can still move', async () => {
+    const book = uuid(911); const name = `${U.lockO.id}/${book}/p-1.mp4`;
+    await setPlan('lockO', 'pro');
+    await put('lockO', MEDIA, name, { contentLength: 200 * MB, size: 200 * MB });
+    await as('lockO', "insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, 'book', 'Big', 1, 'draft')", [book, U.lockO.id]);
+    const page = (idx, path, orig = null) => as('lockO', "insert into pagewright.pages (publication_id, idx, type, path, original_path) values ($1, $2, 'video', $3, $4)", [book, idx, path, orig]);
+    await page(0, name);
+    await as('lockO', 'update pagewright.publications set original_path = $2 where id = $1', [book, name]);
+    await setPlan('lockO', 'free');
+    await page(100000, name); // a new page order
+    await as('lockO', "update pagewright.publications set title = 'Still big', original_path = original_path where id = $1", [book]);
+    await refused('lockO', PRIV, name, { contentLength: 200 * MB }); // but not a second copy of it
+    const moved = await as('lockO', 'update storage.objects set bucket_id = $1 where bucket_id = $2 and name = $3 returning name', [PRIV, MEDIA, name]);
+    eq(moved.rows.length, 1, 'the file moves');
+  });
+  await test('bigger files: a file that slipped past the first check cannot be used in a book', async () => {
+    const book = uuid(912); const at = (f) => `${U.lockO.id}/${book}/${f}`;
+    await setPlan('lockO', 'starter');
+    for (const [f, mb] of [['ok.mp4', 100], ['big.mp4', 120], ['cover.webp', 120], ['o.pdf', 120]]) await root_('insert into storage.objects (bucket_id, name, metadata) values ($1, $2, $3)', [MEDIA, at(f), JSON.stringify({ size: mb * MB })]);
+    await as('lockO', "insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, 'book', 'Slip', 1, 'draft')", [book, U.lockO.id]);
+    const insert = "insert into pagewright.pages (publication_id, idx, type, path, poster_path, original_path) values ($1, $2, $3, $4, $5, $6)";
+    await as('lockO', insert, [book, 0, 'video', at('ok.mp4'), null, null]);
+    await denied('lockO', insert, [book, 1, 'video', at('big.mp4'), null, null], /larger than the plan allows \(100 MB\)/);
+    await denied('lockO', insert, [book, 1, 'video', at('ok.mp4'), at('big.mp4'), null], /larger than the plan allows/);
+    await denied('lockO', insert, [book, 1, 'image', at('p.webp'), null, at('o.pdf')], /larger than the plan allows/);
+    await denied('lockO', 'update pagewright.pages set path = $2 where publication_id = $1', [book, at('big.mp4')], /larger than the plan allows/);
+    await denied('lockO', 'update pagewright.publications set original_path = $2 where id = $1', [book, at('o.pdf')], /larger than the plan allows/);
+    await denied('lockO', 'update pagewright.publications set cover_path = $2 where id = $1', [book, at('cover.webp')], /larger than the plan allows/);
+    await setPlan('lockO', 'pro');
+    await as('lockO', insert, [book, 1, 'video', at('big.mp4'), null, null]);
+    await as('lockO', 'update pagewright.publications set original_path = $2 where id = $1', [book, at('o.pdf')]);
+    await root_('delete from pagewright.publications where id = $1', [book]);
+  });
+  await test('bigger files: a team editor on Free gets the team size in team books only', async () => {
+    const who = 'outsider';
+    await setPlan('lockO', 'team');
+    const team = (await root_('select id from pagewright.teams where owner = $1', [U.lockO.id])).rows[0].id;
+    await root_("insert into pagewright.team_members (team_id, user_id, role) values ($1, $2, 'editor') on conflict do nothing", [team, U[who].id]);
+    const t = { id: uuid(914), owner: U.lockO.id, user_id: U[who].id };
+    await makePub(who, { id: t.id, owner: t.owner, team });
+    const before = (await root_('select plan from pagewright.profiles where id = $1', [t.user_id])).rows[0].plan;
+    await setPlan(who, 'free');
+    await put(who, MEDIA, `${t.owner}/${t.id}/team-big.mp4`, { contentLength: 200 * MB });
+    await refused(who, MEDIA, `${t.owner}/${t.id}/team-big-2.mp4`, { contentLength: 251 * MB });
+    await refused(who, MEDIA, `${t.user_id}/${uuid(913)}/own-big.mp4`, { contentLength: 200 * MB });
+    await setPlan('lockO', 'free'); // the team is paused with its owner's plan
+    await refused(who, MEDIA, `${t.owner}/${t.id}/team-big-3.mp4`, { contentLength: 60 * MB });
+    await setPlan(who, before);
   });
 }
 

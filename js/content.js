@@ -3,10 +3,10 @@
 import { esc, setTitle, icon, $, $$ } from './ui.js';
 import { fileLimitMb } from './config.js';
 
-// "up to 50 MB each" while every plan has the same limit, otherwise "up to 50 MB each on Free, 100 MB on Starter and 500 MB on Pro".
+// "up to 50 MB each" while every plan has the same limit, otherwise "up to 50 MB each on Free, 100 MB on Starter and 250 MB on Pro and Team".
 const fileLimitText = () => {
   const [f, s, p] = ['free', 'starter', 'pro'].map(fileLimitMb);
-  return f === s && s === p ? `up to ${f} MB each` : `up to ${f} MB each on Free, ${s} MB on Starter and ${p} MB on Pro`;
+  return f === s && s === p ? `up to ${f} MB each` : `up to ${f} MB each on Free, ${s} MB on Starter and ${p} MB on Pro and Team`;
 };
 
 const tag = (plan) => (plan ? ` <span class="tag-pro">${plan}</span>` : '');
@@ -328,7 +328,7 @@ const HELP = [
     ['edit-details', 'Changing the title, description or category', 'Open your Dashboard, find the publication and choose Edit. Changes show to readers straight away.'],
     ['edit-pages', 'Adding, removing or reordering pages', 'In your Dashboard choose Edit pages next to the publication. Drag pages into order, add new files or remove pages, then Save. The link and the statistics stay the same.'],
     ['pdf-text', 'Search, contents and links from a PDF', 'When you add a PDF, its text, contents list and links come along with the pages. Readers get Search and Read as text in the reader, and Contents if the PDF has bookmarks. Links need Starter or above. For a book you published before, choose Edit pages in your Dashboard, then Bring in. A scanned PDF has no text to bring.'],
-    ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4.`],
+    ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4. If your connection drops during a large upload, keep the page open and it carries on by itself.`],
     ['delete', 'Deleting a publication', 'Choose Delete on the publication page, or under More in your Dashboard. This removes it for everyone, with its files and comments, and cannot be undone.'],
   ]],
   ['sharing', 'Sharing and embedding', [

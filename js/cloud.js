@@ -1,7 +1,8 @@
 // Cloud data layer (Supabase). Loaded only when js/config.js has a URL and anon key.
 // Mirrors the shape of store.js where it can: publications come back as the same plain objects
 // the views already use ({ id, title, coverUrl, pages, ... }) with source 'cloud'.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET, SERVER_MAX_FILE_MB } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET, STORAGE_URL, SERVER_MAX_FILE_MB, PLAN_FILE_MB } from './config.js';
+import { uploadInPieces, uploadWhole, stopped, PIECE } from './bigupload.js';
 import { extFor, makeCover } from './media.js';
 import { openPdf } from './pdf.js';
 import { readPage, pageHeadings, placeLinks, splitRunTogether } from './pdftext.js';
@@ -1049,20 +1050,12 @@ export async function savePages(pub, items, onProgress) {
   });
   const total = jobs.reduce((s, j) => s + j.blob.size, 0) || 1;
   const done = new Map();
-  const uploaded = [];
+  const uploaded = jobs.map((j) => j.path); // new names, used by nothing else: safe to remove when saving fails
   try {
-    let next = 0;
-    const worker = async () => {
-      while (next < jobs.length) {
-        const j = jobs[next++];
-        await uploadObject(j.path, j.blob, j.mime, (loaded) => {
-          done.set(j, loaded);
-          onProgress?.({ overall: 0.8 * ([...done.values()].reduce((s, v) => s + v, 0) / total), text: 'Uploading new pages' });
-        }, bucketName);
-        uploaded.push(j.path);
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
+    await uploadAll(jobs, bucketName, (job, loaded, waiting) => {
+      done.set(job, loaded);
+      onProgress?.({ overall: 0.8 * ([...done.values()].reduce((s, v) => s + v, 0) / total), text: waiting ? 'Waiting for your connection' : 'Uploading new pages' });
+    });
   } catch (err) {
     if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
     throw err;
@@ -1139,7 +1132,7 @@ export async function savePages(pub, items, onProgress) {
   let coverPath = r0.type === 'image' ? r0.path : r0.type === 'video' ? (r0.poster_path || r0.thumb_path) : null;
   if (!coverPath) {
     const blob = await makeCover(items[0].existing ? { type: r0.type, embed: items[0].embed } : items[0]);
-    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type, null, bucketName); }
+    if (blob) { coverPath = `${folder}/cover-${tag}.${extFor(blob)}`; await uploadObject(coverPath, blob, blob.type, { bucketName }); }
   }
   const { error: upErr } = await client.from('publications').update({ page_count: rows.length, ...(coverPath ? { cover_path: coverPath } : {}) }).eq('id', pub.id);
   if (upErr) throw upErr;
@@ -1161,30 +1154,69 @@ export async function savePages(pub, items, onProgress) {
 }
 
 // ------------------------------------------------------------------ publishing
-/** Uploads one object with XHR so we get upload progress. */
-function uploadObject(path, blob, contentType, onProgress, bucketName = SUPABASE_BUCKET) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    const url = `${SUPABASE_URL}/storage/v1/object/${bucketName}/${path.split('/').map(encodeURIComponent).join('/')}`;
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Authorization', `Bearer ${session.access_token}`);
-    xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
-    xhr.setRequestHeader('x-upsert', 'false');
-    // Files are cached for an hour only (in both buckets, since a move keeps this header), so
-    // making a book private takes effect soon.
-    xhr.setRequestHeader('cache-control', 'max-age=3600');
-    xhr.setRequestHeader('Content-Type', contentType || blob.type || 'application/octet-stream');
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded, e.total);
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) { onProgress?.(blob.size, blob.size); resolve(path); return; }
-      let msg = `Upload failed (${xhr.status})`;
-      try { const j = JSON.parse(xhr.responseText); msg = j.message || j.error || msg; } catch { /* not JSON */ }
-      if (xhr.status === 413 || /maximum allowed size|too large/i.test(msg)) msg = `A file is larger than the storage limit (${SERVER_MAX_FILE_MB} MB for now).`;
-      reject(new Error(msg));
-    };
-    xhr.onerror = () => reject(new Error('Network error while uploading.'));
-    xhr.send(blob);
-  });
+/** What went wrong with an upload, in words for the publisher. */
+function uploadProblem(err, size) {
+  if (err.name === 'AbortError') return err;
+  if (!err.status) return new Error('The connection was lost while uploading.');
+  let msg = '';
+  try { const j = JSON.parse(err.body); msg = j.message || j.error || ''; } catch { msg = /</.test(err.body) ? '' : (err.body || '').trim().slice(0, 200); }
+  if (err.status === 413 || /maximum (allowed )?size|too large/i.test(msg)) return new Error(`A file is larger than the storage limit (${SERVER_MAX_FILE_MB} MB).`);
+  if (size > PLAN_FILE_MB.free * 1024 * 1024 && /row-level security/i.test(msg)) return new Error('A file is larger than your plan allows.');
+  return new Error(msg || `Upload failed (${err.status}).`);
+}
+
+/**
+ * Uploads one new object with progress, and carries on after a dropped connection: files above 6 MB from
+ * the last piece (js/bigupload.js). onWait(true) says the connection was lost, onWait(false) that it is back.
+ */
+async function uploadObject(path, blob, contentType, { onProgress, onWait, signal, bucketName = SUPABASE_BUCKET } = {}) {
+  const type = contentType || blob.type || 'application/octet-stream';
+  // Files are cached for an hour only (in both buckets, since a move keeps this header), so
+  // making a book private takes effect soon.
+  const cacheSeconds = 3600;
+  // A long upload can outlive a sign-in token: getSession() renews it when needed.
+  const headers = async () => {
+    const { data } = await client.auth.getSession();
+    return { Authorization: `Bearer ${(data.session || session).access_token}`, apikey: SUPABASE_ANON_KEY };
+  };
+  const how = { headers, blob, type, cacheSeconds, onProgress, onWait, signal };
+  try {
+    if (blob.size > PIECE) {
+      await uploadInPieces({ ...how, endpoints: [STORAGE_URL, SUPABASE_URL].map((u) => `${u}/storage/v1/upload/resumable`), bucket: bucketName, path });
+    } else {
+      await uploadWhole({ ...how, url: `${SUPABASE_URL}/storage/v1/object/${bucketName}/${path.split('/').map(encodeURIComponent).join('/')}` });
+    }
+  } catch (err) {
+    throw uploadProblem(err, blob.size);
+  }
+  onProgress?.(blob.size);
+  return path;
+}
+
+/**
+ * Uploads `jobs` ([{ path, blob, mime }]) three at a time. The first failure stops the others, and
+ * this only returns once nothing is running any more, so the caller can clean up.
+ * onLoaded(job, bytes, waiting): `waiting` is true while any upload waits for the connection.
+ */
+async function uploadAll(jobs, bucketName, onLoaded) {
+  const stop = new AbortController();
+  const waiting = new Set();
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      if (stop.signal.aborted) throw stopped();
+      const job = jobs[next++];
+      let loaded = 0;
+      const tell = () => onLoaded(job, loaded, waiting.size > 0);
+      await uploadObject(job.path, job.blob, job.mime, {
+        bucketName, signal: stop.signal,
+        onProgress: (n) => { loaded = n; tell(); },
+        onWait: (on) => { if (on) waiting.add(job); else waiting.delete(job); tell(); },
+      });
+    }
+  };
+  const all = [1, 2, 3].map(() => worker().catch((err) => { stop.abort(); throw err; }));
+  try { await Promise.all(all); } catch (err) { await Promise.allSettled(all); throw err; }
 }
 
 /**
@@ -1192,7 +1224,8 @@ function uploadObject(path, blob, contentType, onProgress, bucketName = SUPABASE
  * are inserted, then the row is set to published. On failure everything is cleaned up.
  *   meta:  { kind, title, description, category, allowDownload, allowShare }
  *   pages: from media.js; cover: Blob; original: { blob, mime, ext } | null
- *   onProgress({ index, loaded, total, overall }) where index is the page index or 'cover'/'original'
+ *   onProgress({ index, loaded, total, overall, waiting }) where index is the page index or 'cover'/'original'
+ *     and waiting is true while the connection is lost
  */
 export async function publish(meta, pages, cover, original, onProgress) {
   await init();
@@ -1219,11 +1252,14 @@ export async function publish(meta, pages, cover, original, onProgress) {
   const jobs = [];
   const add = (index, path, blob, mime) => { if (blob) jobs.push({ index, path: `${folder}/${path}`, blob, mime: mime || blob.type }); };
   add('cover', `cover.${extFor(cover)}`, cover);
-  if (original) add('original', `original.${original.ext}`, original.blob, original.mime);
+  // A single video is its own original, so the page's file serves as both.
+  const sameAs = original ? pages.findIndex((p) => p.blob === original.blob) : -1;
+  const upOriginal = original && sameAs < 0;
+  if (upOriginal) add('original', `original.${original.ext}`, original.blob, original.mime);
   // Full-resolution originals: each source blob is uploaded once (a source PDF is shared by all
   // of its pages; a whole-publication original PDF is reused instead of uploaded twice).
   const origPath = new Map();
-  if (original) origPath.set(original.blob, jobs[jobs.length - 1].path);
+  if (upOriginal) origPath.set(original.blob, jobs[jobs.length - 1].path);
   let srcN = 0;
   pages.forEach((p, i) => {
     add(i, `p-${pad(i)}.${p.ext}`, p.blob, p.mime);
@@ -1241,12 +1277,12 @@ export async function publish(meta, pages, cover, original, onProgress) {
   const perIndex = new Map();
   jobs.forEach((j) => { const e = perIndex.get(j.index) || { loaded: 0, total: 0 }; e.total += j.blob.size; perIndex.set(j.index, e); });
   const doneBytes = new Map();
-  const report = (job, loaded) => {
+  const report = (job, loaded, waiting) => {
     doneBytes.set(job, loaded);
     let idxLoaded = 0;
     jobs.forEach((j) => { if (j.index === job.index) idxLoaded += doneBytes.get(j) || 0; });
     const overall = [...doneBytes.values()].reduce((s, v) => s + v, 0) / totalBytes;
-    onProgress?.({ index: job.index, loaded: idxLoaded, total: perIndex.get(job.index).total, overall });
+    onProgress?.({ index: job.index, loaded: idxLoaded, total: perIndex.get(job.index).total, overall, waiting });
   };
 
   const pathOf = (index, prefix) => jobs.find((j) => j.index === index && j.path.split('/').pop().startsWith(prefix))?.path || null;
@@ -1265,15 +1301,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
     created = true;
     if (visibility === 'password') await setBookPassword(id, meta.password);
 
-    // Upload up to three objects at a time.
-    let next = 0;
-    const worker = async () => {
-      while (next < jobs.length) {
-        const job = jobs[next++];
-        await uploadObject(job.path, job.blob, job.mime, (loaded) => report(job, loaded), bucketName);
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
+    await uploadAll(jobs, bucketName, report);
 
     const hasEmbeds = pages.some((p) => p.type === 'embed');
     let placed = placeLinks(pages.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
@@ -1310,7 +1338,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
     }
     await keepPageTexts(id, pages.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
     const { error: upErr } = await client.from('publications').update({
-      cover_path: pathOf('cover', 'cover'), original_path: pathOf('original', 'original'), status: 'published',
+      cover_path: pathOf('cover', 'cover'), original_path: sameAs < 0 ? pathOf('original', 'original') : pathOf(sameAs, 'p-'), status: 'published',
     }).eq('id', id);
     if (upErr) throw upErr;
     return id;

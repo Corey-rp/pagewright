@@ -313,22 +313,23 @@ Google looks at the link itself. A short link (bit.ly and similar) can hide a da
 
 ## Limits on the free plan
 
-- **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.
+- **50 MB per file.** The free Supabase plan stops there. Set `SERVER_MAX_FILE_MB` in `js/config.js` to 50 if you stay on it, so the site does not offer more. Photos and PDF pages are resized in the browser, so they are much smaller. See Bigger files below.
 - **1 GB of storage in total** for the whole project, shared with your other app. A 20-page PDF typically takes 2 to 6 MB once published. Videos take their full size.
 - **Sign-in emails are rate limited.** Supabase's built-in mailer sends only a few emails per hour per project, and it is meant for testing. If people report that the link never arrived, connect your own email provider under **Authentication > Emails > SMTP Settings** (Resend, Postmark, Brevo and others have free tiers). Your other app shares this limit.
 - Free projects **pause after a week without activity**. Open the dashboard and choose **Restore** to wake one up.
 
-## Raising upload limits
+## Bigger files (0024)
 
-Pagewright's plans are meant to allow 50 MB on Free, 100 MB on Starter and 500 MB on Pro and Team (`PLAN_FILE_MB` in `js/config.js`). Today every plan shows and enforces 50 MB, because the storage buckets and the Supabase free plan stop there (`SERVER_MAX_FILE_MB`). The app shows the smaller of the two numbers, so nothing promises more than the server accepts.
+Files can be up to 50 MB on Free, 100 MB on Starter and 250 MB on Pro and Team. This needs a paid Supabase plan.
 
-To offer more:
+1. In Supabase, open **Storage > Settings** and set the global file size limit to 250 MB or more.
+2. Run `supabase/migrations/0024_bigger_files.sql` in the SQL Editor, after 0023. It raises the limit on both buckets and makes the server check each plan's size. It ends with two rows that should both say 250.
 
-1. Move the project to a Supabase plan that allows uploads above 50 MB (Pro or higher), and raise the global limit under **Storage > Settings** if it is lower than you need.
-2. Run `supabase/migrations/0014_file_limits.sql`. It raises `file_size_limit` on both buckets (`pagewright-media` and `pagewright-private`) to 500 MB.
-3. Raise `SERVER_MAX_FILE_MB` in `js/config.js` (for example to 500). The pricing page, Dashboard plan page, help topics and upload check pick up the new numbers by themselves.
+The numbers live in two places: `PLAN_FILE_MB` in `js/config.js` (what the site shows and checks first) and `plan_file_bytes()` in 0024 (what the server enforces). Change both together, and keep the bucket limit and `SERVER_MAX_FILE_MB` at the largest of them. Running 0001 or 0006 again puts the buckets back to 50 MB; run 0024 again after that. 0014 is an older version of this step and is not needed.
 
-The buckets apply one limit to everyone. The per-plan limit (100 MB on Starter) is enforced in the browser only, so someone calling the API directly could upload up to the bucket limit.
+Files above 6 MB are uploaded in pieces (`js/bigupload.js`), so a dropped connection carries on instead of starting over.
+
+Watch the cost: large videos use storage and, each time they are watched, downloads. Supabase shows both under **Usage**, and its spend cap stops surprises.
 
 ## Video formats
 

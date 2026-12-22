@@ -1,4 +1,5 @@
 -- Pagewright 0014: raise the per-file upload limit to 500 MB.
+-- REPLACED BY 0024_bigger_files.sql, which sets the limits per plan. You do not need to run this one.
 --
 -- DO NOT RUN THIS ON THE FREE SUPABASE PLAN. It needs a Supabase plan that allows uploads above
 -- 50 MB (and a global file size limit under Storage > Settings of at least 500 MB). Until then the

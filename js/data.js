@@ -6,8 +6,8 @@ import * as store from './store.js';
 import { makeCover } from './media.js';
 
 export const cloudMode = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
-/** Per-file upload limit in bytes for `user` (from getUser()): their plan's limit in cloud mode. */
-export const maxFileBytesFor = (user) => (cloudMode ? fileLimitMb(user?.profile?.plan) * 1024 * 1024 : MAX_LOCAL_FILE_BYTES);
+/** Largest file, in bytes, for a book on `plan` (a team book follows the team's plan). */
+export const maxFileBytes = (plan) => (cloudMode ? fileLimitMb(plan) * 1024 * 1024 : MAX_LOCAL_FILE_BYTES);
 export const { CATEGORIES, getSamples } = store;
 
 let cloudMod = null;

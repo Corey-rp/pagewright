@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canPassword, lockedBook, unlockBook, canUseVisibility,
+  canDownload, maxFileBytes, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canPassword, lockedBook, unlockBook, canUseVisibility,
   canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
@@ -488,7 +488,7 @@ function pagesEditorHtml(limitMb, video = true) {
           <span class="dropzone__body">
             ${icon('upload', 'dropzone__icon')}
             <strong>Drop files here</strong>
-            <span class="meta">or click to choose. PDF${video ? ', photos or video' : ' or photos'}, up to ${limitMb} MB each.${video ? '' : ' Your own video files come with Starter.'}</span>
+            <span class="meta">or click to choose. PDF${video ? ', photos or video' : ' or photos'}, up to <span data-limit>${limitMb}</span> MB each.${video ? '' : ' Your own video files come with Starter.'}</span>
           </span>
         </label>
         <div class="add-link">
@@ -515,9 +515,9 @@ function pagesEditorHtml(limitMb, video = true) {
 /**
  * Wires the editor inside `root`. Items are new pages from media.js / links, or existing pages
  * ({ existing, type, thumbUrl, label, ... }) when editing. Returns { items, preparing, destroy }.
- * `plan` names the plan the book follows (links in it need Starter).
+ * `plan` names the plan the book follows: it sets the largest file, and links need Starter.
  */
-function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => false, onFirstFile = () => {}, plan = () => 'free' } = {}) {
+function mountPagesEditor(root, { initial = [], isBusy = () => false, onFirstFile = () => {}, plan = () => 'free' } = {}) {
   const input = $('#file', root);
   const zone = $('.dropzone', root);
   const fileErrs = $('.file-errors', root);
@@ -545,8 +545,11 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
     const isNew = !p.existing && editing;
     return `${isNew ? '<span class="tag-new">New</span> ' : ''}${parts.join(' · ')}`;
   };
-  // What the added PDFs bring along besides their looks (js/pdftext.js).
+  const limitMb = () => Math.round(maxFileBytes(plan()) / 1024 / 1024);
+  // What follows from the plan and the pages: the largest file, and what the added PDFs bring along
+  // besides their looks (js/pdftext.js).
   const showFound = () => {
+    $('[data-limit]', root).textContent = limitMb();
     const el = $('.pdf-found', root);
     const from = cloudMode ? sorter.items.filter((p) => p.pdf) : [];
     const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
@@ -584,7 +587,11 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
   count();
 
   const addFileError = (msg, more = '') => { const li = document.createElement('li'); li.textContent = msg; li.insertAdjacentHTML('beforeend', more); fileErrs.append(li); };
-  const limitMb = Math.round(maxFileBytes / 1024 / 1024);
+  const tooBig = (name, size, video) => {
+    const more = cloudMode && ['starter', 'pro'].find((x) => fileLimitMb(x) > limitMb() && size <= maxFileBytes(x));
+    return [`"${name}" is ${(size / 1024 / 1024).toFixed(1)} MB. Files can be up to ${limitMb()} MB each${cloudMode ? ` on ${PLAN_NAMES[plan()]}` : ''}.${video ? ' Trim the video, or export it as 720p H.264 MP4.' : ''}`,
+      more ? ` ${PLAN_NAMES[more]} takes files up to ${fileLimitMb(more)} MB. <a href="#/pricing">Compare plans</a>` : ''];
+  };
   const addFiles = (files) => {
     fileErrs.innerHTML = '';
     const arr = [...files];
@@ -597,14 +604,14 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
             addFileError(`"${f.name}" is a video. Your own video files come with Starter and above. YouTube and Vimeo links work on every plan.`, ' <a href="#/pricing">Compare plans</a>');
             continue;
           }
-          if (f.size > maxFileBytes && kind !== 'image' && (kind === 'video' || !cloudMode)) {
-            addFileError(`"${f.name}" is ${(f.size / 1024 / 1024).toFixed(1)} MB. Files can be up to ${limitMb} MB each${kind === 'video' ? '. Trim the video or export it at a lower bitrate (for example 720p H.264 MP4)' : ''}.`);
+          if (f.size > maxFileBytes(plan()) && kind !== 'image' && (kind === 'video' || !cloudMode)) {
+            addFileError(...tooBig(f.name, f.size, kind === 'video'));
             continue;
           }
           prep.hidden = false;
           prep.textContent = `Preparing ${f.name}`;
           const made = await processFile(f, {
-            maxBytes: maxFileBytes,
+            maxBytes: maxFileBytes(plan()),
             onStep: (i, n) => { prep.textContent = `Preparing ${f.name}: page ${i} of ${n}`; },
           });
           made.forEach((p) => { p.file = f; });
@@ -653,6 +660,14 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
     get items() { return sorter.items; },
     preparing: () => preparing,
     showFound,
+    // Files too large for the plan the book follows now: it can change after they were added.
+    fit() {
+      fileErrs.innerHTML = '';
+      const max = maxFileBytes(plan());
+      const big = sorter.items.filter((p) => p.blob && p.blob.size > max);
+      big.forEach((p) => addFileError(...tooBig(p.label, p.blob.size, p.type === 'video')));
+      return !big.length;
+    },
     add: addFiles,
     input,
     bar: (i) => $(`.sort-item[data-i="${i}"] .page-row__bar span`, root),
@@ -671,12 +686,12 @@ export async function upload(main) {
     returnTo: '#/upload',
   }) : null;
   if (cloudMode && !user) return null;
-  const maxFileBytes = maxFileBytesFor(user);
-  const limitMb = Math.round(maxFileBytes / 1024 / 1024);
   // Teams the user may add books to (editors and owners of an active team). Empty before 0017.
   const publishTeams = cloudMode ? (await teamRoles()).filter((r) => r.active && ['owner', 'editor'].includes(r.role)) : [];
   passOn = await canPassword().catch(() => false);
   const scopedTeam = publishTeams.find((r) => `team:${r.team_id}` === savedScope());
+  const bookPlan = () => ($('#pubto', main)?.value ? 'team' : planOf(user));
+  const limitMb = Math.round(maxFileBytes(scopedTeam ? 'team' : planOf(user)) / 1024 / 1024);
 
   main.innerHTML = `
   <div class="wrap">
@@ -729,9 +744,8 @@ export async function upload(main) {
   const showError = (msg) => { errEl.textContent = msg; errEl.hidden = !msg; };
   const titleEl = $('#title', main);
   const ed = mountPagesEditor(main, {
-    maxFileBytes,
     isBusy: () => busy,
-    plan: () => ($('#pubto', main)?.value ? 'team' : user?.profile?.plan || 'free'),
+    plan: bookPlan,
     onFirstFile: (f, fallback) => {
       if (titleEl.value) return;
       if (f) titleEl.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
@@ -759,7 +773,7 @@ export async function upload(main) {
     e.preventDefault();
     if (busy) return;
     await ed.preparing();
-    const pages = [...ed.items];
+    let pages = [...ed.items];
     if (!pages.length) { showError('Add at least one file or link first.'); ed.input.focus(); return; }
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
@@ -768,15 +782,19 @@ export async function upload(main) {
       showError('Your own video files come with Starter and above. Remove the video, or publish to your team.');
       return;
     }
+    if (!ed.fit()) { showError('Remove or replace the files that are too large first.'); return; }
     const passBad = passProblem(data, '');
     if (passBad) { showError(passBad); $('[name="bookPassword"]', form)?.focus(); return; }
+    // A full-size original that no longer fits stays behind; the pages made from it are used.
+    const max = maxFileBytes(bookPlan());
+    pages = pages.map((p) => (p.orig?.blob && p.orig.blob.size > max ? { ...p, orig: null } : p));
     const kind = pages.length === 1 && pages[0].type === 'video' && data.get('kind') === 'video' ? 'video' : 'book';
 
     // The original file is offered for download when the publication is one PDF or one video.
     const sources = new Set(pages.filter((p) => p.type !== 'embed').map((p) => p.file));
     let original = null;
     const only = sources.size === 1 ? [...sources][0] : null;
-    if (only && only.size <= maxFileBytes) {
+    if (only && only.size <= max) {
       const info = classify(only);
       if ((info.kind === 'pdf' && pages.every((p) => p.type !== 'embed')) || (info.kind === 'video' && pages.length === 1)) {
         original = { blob: only, mime: info.mime, ext: info.ext, name: only.name };
@@ -808,11 +826,11 @@ export async function upload(main) {
         visibility: String(data.get('visibility') || 'public'),
         password: String(data.get('bookPassword') || '').trim(),
         teamId: String(data.get('team') || '') || null,
-      }, pages, cover, original, ({ index, loaded, total, overall }) => {
+      }, pages, cover, original, ({ index, loaded, total, overall, waiting }) => {
         const pct = Math.round(overall * 100);
         bar.style.width = `${pct}%`;
         barEl.setAttribute('aria-valuenow', String(pct));
-        label.textContent = `${cloudMode ? 'Uploading' : 'Saving'}: ${pct}%`;
+        label.textContent = `${waiting ? 'Waiting for your connection' : cloudMode ? 'Uploading' : 'Saving'}: ${pct}%`;
         if (typeof index === 'number') {
           const rb = ed.bar(index);
           if (rb) rb.style.width = `${Math.round((loaded / (total || 1)) * 100)}%`;
@@ -831,7 +849,10 @@ export async function upload(main) {
     }
   });
 
-  return () => { main.removeEventListener('pages-change', onPagesChange); ed.destroy(); };
+  // Warn before leaving while files are on their way.
+  const guard = (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', guard);
+  return () => { window.removeEventListener('beforeunload', guard); main.removeEventListener('pages-change', onPagesChange); ed.destroy(); };
 }
 
 // ------------------------------------------------------------------ edit pages (owner, after publishing)
@@ -850,8 +871,8 @@ export async function editPages(main, id) {
     main.innerHTML = `<div class="wrap gate"><h1>These pages cannot be edited.</h1><p>Older PDF uploads and standalone videos keep their pages as they are.</p><p><a class="text-link" href="#/doc/${esc(p.id)}">Back to the publication</a></p></div>`;
     return null;
   }
-  const maxFileBytes = maxFileBytesFor(user);
-  const limitMb = Math.round(maxFileBytes / 1024 / 1024);
+  const bookPlan = paidTeam(p, user) ? 'team' : planOf(user);
+  const limitMb = Math.round(maxFileBytes(bookPlan) / 1024 / 1024);
   const { items: initial, revoke } = await getEditablePages(p);
   main.innerHTML = `
   <div class="wrap">
@@ -880,7 +901,7 @@ export async function editPages(main, id) {
   const errEl = $('.form-error', main);
   const prog = $('.progress', main);
   let busy = false;
-  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy, plan: () => (paidTeam(p, user) ? 'team' : user?.profile?.plan || 'free') });
+  const ed = mountPagesEditor(main, { initial, isBusy: () => busy, plan: () => bookPlan });
   $('[data-import]', main)?.addEventListener('click', async (e) => {
     if (busy) return;
     const btn = e.currentTarget;
