@@ -373,6 +373,14 @@ dialog.sheet .share { margin-top: 0; border-top: 0; padding-top: 0; }
 .gate > .btn { margin-top: 28px; }
 .gate__form { margin-top: 28px; max-width: 440px; }
 .gate__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; margin-top: 28px; }
+.gate__fix { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.gate__fix[hidden] { display: none; }
+.gate__fix .text-link { scroll-margin-block: 96px; }
+.gate > .gate__note { margin-top: 10px; }
+.gate > .gate__status { margin-top: 18px; font-weight: 600; color: var(--ink); }
+.gate > .gate__status:empty { margin: 0; }
+.gate > .gate__status.is-bad { color: var(--red-dark); }
+.gate h1:focus { outline: none; }
 button.text-link { background: none; border: 0; padding: 0; font-family: inherit; font-size: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- upload: page list ---------- */

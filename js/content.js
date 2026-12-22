@@ -319,7 +319,7 @@ export function resources(main, slug = null) {
 // ------------------------------------------------------------------ help center
 const HELP = [
   ['start', 'Getting started', [
-    ['create-account', 'Creating an account', 'Choose Sign in at the top of any page, then Create an account. Use your email and a password, or ask for a sign-in link by email. Reading never needs an account; publishing and commenting do.'],
+    ['create-account', 'Creating an account', 'Choose Sign in at the top of any page, then Create an account. Use your email and a password, or ask for a sign-in link by email. If the confirmation email does not arrive, look in spam or junk, then choose Send it again. Reading never needs an account; publishing and commenting do.'],
     ['first-publication', 'Publishing your first book', 'Choose Publish, add a PDF, photos or a link (or your own video, from Starter up), and put the pages in order. Give it a title and category, choose who can see it, then Publish. Pages are prepared in your browser before they upload, so keep the tab open until it finishes.'],
     ['file-types', 'Which files can I use?', 'PDF files, JPEG, PNG, WebP, GIF and AVIF photos, and links from YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud. Starter, Pro and Team can also upload MP4, WebM and MOV videos. HEIC photos are not supported yet: convert them to JPEG first.'],
     ['username', 'Choosing your username', 'Your username sets your profile address. Change it in Profile settings. Old profile links stop working when you change it, so update any you have shared.'],

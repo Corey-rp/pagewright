@@ -141,8 +141,18 @@ export async function signUp(email, password, redirectTo, username = '') {
   if (username) options.data = { username: String(username).toLowerCase() };
   const { data, error } = await client.auth.signUp({ email, password, options });
   if (error) throw error;
+  // For an address that already has a confirmed account, Supabase sends no email and answers
+  // with a stand-in user that has no identities.
+  if (!data.session && data.user?.identities?.length === 0) throw Object.assign(new Error('User already registered'), { code: 'user_already_exists' });
   if (data.session) { await loadProfile(); return { needsConfirm: false }; }
   return { needsConfirm: true };
+}
+
+/** Sends the confirmation email again. Supabase allows one a minute per address. */
+export async function resendConfirmation(email, redirectTo) {
+  await init();
+  const { error } = await client.auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } });
+  if (error) throw error;
 }
 
 export async function sendPasswordReset(email, redirectTo) {

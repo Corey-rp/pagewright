@@ -1380,11 +1380,17 @@ function bindPwRules(input, list) {
   update();
 }
 
+const isTaken = (ex) => ex?.code === 'user_already_exists' || /already registered|already exists/i.test(ex?.message || '');
+const isUnconfirmed = (ex) => ex?.code === 'email_not_confirmed' || /email not confirmed/i.test(ex?.message || '');
+
 function authMessage(ex) {
   const m = ex?.message || '';
   if (/invalid login credentials/i.test(m)) return 'That email and password do not match. Check them, or reset your password.';
-  if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent when you created the account.';
-  if (/already registered|already exists/i.test(m)) return 'An account with this email already exists. Sign in instead.';
+  if (isUnconfirmed(ex)) return 'Confirm your email first: open the link we sent when you created the account.';
+  if (isTaken(ex)) return 'An account with this email already exists. Sign in instead.';
+  const wait = /after (\d+) seconds?/i.exec(m);
+  if (wait) return `We just sent one. You can ask again in ${wait[1]} second${wait[1] === '1' ? '' : 's'}.`;
+  if (/error sending/i.test(m)) return 'The email could not be sent. Wait a few minutes, then try again.';
   if (/rate limit|too many|seconds/i.test(m)) return 'Too many attempts or emails in a short time. Wait a minute and try again.';
   if (/password/i.test(m) && /(contain|each)/i.test(m)) return PW_RULE_TEXT;
   if (/password/i.test(m) && /(short|least|weak|characters)/i.test(m)) return m;
@@ -1430,6 +1436,7 @@ export async function signin(main, initialMode = 'signin') {
           <span class="username-status" id="username-status" aria-live="polite"></span></div>` : ''}
         ${needsPw ? `<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required${mode === 'signup' ? ' aria-describedby="pw-rules"' : ''}>${mode === 'signup' ? pwRulesMarkup() : ''}</div>` : ''}
         <p class="form-error" role="alert" hidden></p>
+        <div class="gate__fix" hidden></div>
         <div><button class="btn btn--primary" type="submit">${c.btn}</button></div>
       </form>
       <div class="gate__actions">
@@ -1439,15 +1446,17 @@ export async function signin(main, initialMode = 'signin') {
         ${mode !== 'link' ? '<button class="text-link" type="button" data-mode="link">Email me a sign-in link instead</button>' : ''}
       </div>
     </div>`;
-    main.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
-      const typed = $('#email', main)?.value || '';
-      mode = b.dataset.mode; render();
-      $('#email', main).value = typed;
-      $('#email', main).focus();
-    }));
+    main.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => go(b.dataset.mode, $('#email', main)?.value)));
     const form = $('form', main);
     const err = $('.form-error', main);
-    const fail = (msg, field = '#email') => { err.textContent = msg; err.hidden = false; $(field, main)?.focus(); };
+    const fix = $('.gate__fix', main);
+    // steps: [[label, what it does]], shown as links under the message
+    const fail = (msg, field = '#email', steps = []) => {
+      err.textContent = msg; err.hidden = false;
+      fix.replaceChildren(...steps.map(([label, run]) => linkButton(label, run)));
+      fix.hidden = !steps.length;
+      ($('button', fix) || $(field, main))?.focus(); // the way out, so it is in view on a phone
+    };
     const uCheck = mode === 'signup' ? bindUsernameCheck($('#username', main), $('#username-status', main)) : null;
     if (mode === 'signup') bindPwRules($('#password', main), $('#pw-rules', main));
     form.addEventListener('submit', async (e) => {
@@ -1466,7 +1475,7 @@ export async function signin(main, initialMode = 'signin') {
       if (mode === 'signin' && !password) return fail('Enter your password.', '#password');
       if (mode === 'signup' && !pwMeetsRules(password)) return fail(PW_RULE_TEXT, '#password');
       const btn = $('button[type=submit]', form);
-      btn.disabled = true; err.hidden = true;
+      btn.disabled = true; err.hidden = true; fix.hidden = true;
       try {
         const cl = await cloud();
         if (mode === 'signin') {
@@ -1477,7 +1486,7 @@ export async function signin(main, initialMode = 'signin') {
         if (mode === 'signup') {
           const { needsConfirm } = await cl.signUp(email, password, siteBase(), username);
           if (!needsConfirm) { location.hash = takeReturn() || '#/settings'; return; }
-          sent('Confirm your email', 'One more step.', `We sent a confirmation link to <strong>${esc(email)}</strong>. Open it, then come back here and sign in with your password.`);
+          sentConfirm(email);
           return;
         }
         if (mode === 'reset') {
@@ -1489,9 +1498,63 @@ export async function signin(main, initialMode = 'signin') {
         sent('Check your email', 'A sign-in link is on its way.', `We sent it to <strong>${esc(email)}</strong>. Open it in this browser to finish signing in. Check spam if it does not arrive.`);
       } catch (ex) {
         btn.disabled = false;
+        if (mode === 'signup' && isTaken(ex)) {
+          return fail('An account with this email already exists.', '#email', [
+            ['Sign in instead', () => go('signin', email)],
+            ['Reset your password', () => go('reset', email)],
+          ]);
+        }
+        if (mode === 'signin' && isUnconfirmed(ex)) {
+          return fail(authMessage(ex), '#email', [['Send the link again', () => sentConfirm(email, true)]]);
+        }
         fail(authMessage(ex));
       }
     });
+  };
+
+  const linkButton = (label, run) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'text-link'; b.textContent = label;
+    b.addEventListener('click', run);
+    return b;
+  };
+
+  // Changes the form (sign in, create account, reset, link) and keeps the email already typed.
+  const go = (to, typed = '') => {
+    mode = to; render();
+    const box = $('#email', main);
+    box.value = typed;
+    ((typed && $('#username, #password', main)) || box).focus();
+  };
+
+  // The page after creating an account. again: ask for a new email straight away.
+  const sentConfirm = (email, again = false) => {
+    sent('Confirm your email', 'One more step.', `${again ? 'We are sending' : 'We sent'} a confirmation link to <strong>${esc(email)}</strong>. Open it, then sign in with your password.`);
+    const gate = $('.gate', main);
+    const note = document.createElement('p');
+    note.className = 'gate__note';
+    note.textContent = 'It can take a minute. If you do not see it, look in your spam or junk folder.';
+    const status = document.createElement('p');
+    status.className = 'gate__status'; status.setAttribute('role', 'status');
+    const resend = document.createElement('button');
+    resend.type = 'button'; resend.className = 'btn'; resend.textContent = 'Send it again';
+    const send = async () => {
+      if (resend.disabled) return;
+      resend.disabled = true; status.classList.remove('is-bad'); status.textContent = 'Sending…';
+      try {
+        await (await cloud()).resendConfirmation(email, siteBase());
+        status.textContent = 'Sent. Use the newest email: older links may stop working.';
+      } catch (ex) {
+        status.classList.add('is-bad'); status.textContent = authMessage(ex);
+      }
+      resend.disabled = false;
+    };
+    resend.addEventListener('click', send);
+    const acts = $('.gate__actions', gate);
+    acts.before(note, status);
+    acts.replaceChildren(resend, linkButton('Back to sign in', () => go('signin', email)), linkButton('Use a different email', () => go('signup')));
+    const h = $('h1', gate); h.tabIndex = -1; h.focus();
+    if (again) send();
   };
 
   const sent = (kicker, h, p) => {
