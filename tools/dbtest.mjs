@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0022 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0023 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -887,6 +887,95 @@ async function main() {
     await denied('lockO', page, [id, 6, 'video', 'b.mp4'], /Starter plan/);
     await denied('lockO', "update pagewright.pages set path = 'b.mp4' where publication_id = $1 and type = 'video'", [id], /Starter plan/);
     await as('lockO', "update pagewright.publications set status = 'published' where id = any($1)", [[id, uuid(902)]]);
+  });
+
+  // ---------------------------------------------------------------- 0023 link safety
+  const sec = (await root_("select value from pagewright.app_secrets where name = 'functions'")).rows[0].value;
+  const W = { pub: uuid(950), priv: uuid(951), lock: uuid(952) };
+  const WORSE = 'https://worse.example/'; const [GOOD, EVIL, NEWEST] = ['https://good.example/a', 'https://evil.example/x', 'https://late.example/'];
+  const host = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+  const look = async (uid, urls, pub = null, owner = null, s = sec) => Object.fromEntries((await val(null, 'select pagewright.link_lookup($1, $2, $3, $4, $5)',
+    [s, uid, JSON.stringify(urls.map((url) => ({ url, host: host(url) }))), pub, owner])).map((x) => [x.url, x.state]));
+  const keep = (items) => as(null, 'select pagewright.link_save($1, $2)', [sec, JSON.stringify(items)]);
+  const soon = () => new Date(Date.now() + 36e5).toISOString();
+  const linksOf = async (id, idx) => (await root_('select links from pagewright.pages where publication_id = $1 and idx = $2', [id, idx])).rows[0].links;
+
+  await test('0023 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0023_link_safety.sql'), 'utf8'));
+  });
+  await test('link safety: only the function may ask or save, and tables are closed', async () => {
+    await denied(null, 'select pagewright.link_lookup($1, null, $2)', ['x'.repeat(40), '[]'], /Not allowed/);
+    await denied('plain', 'select pagewright.link_save($1, $2)', ['', '[]'], /Not allowed/);
+    for (const t of ['link_checks', 'link_blocks', 'link_check_days', 'link_reports', 'link_report_list']) {
+      for (const who of [null, 'plain']) await denied(who, `select * from pagewright.${t}`, [], '42501');
+    }
+    for (const f of ["block_site('a.example')", "unblock_site('a.example')", "link_is_bad('x')", "link_shown('x', null, null)", "link_host('x')", "host_blocked('x')"]) await denied('plain', `select pagewright.${f}`, [], '42501');
+  });
+  await test('link safety: visitors only get answers about links they can see', async () => {
+    await head({});
+    await root_("update pagewright.profiles set plan = 'pro', socials = jsonb_build_object('website', $2::text) where id = $1", [U.lockO.id, NEWEST]);
+    for (const [k, v] of [['pub', 'public'], ['priv', 'private']]) {
+      await makePub('lockO', { id: W[k], owner: U.lockO.id, title: 'Safe', visibility: v });
+      for (const i of [0, 1]) await as('lockO', 'insert into pagewright.pages (publication_id, idx, type, path, width, height, links) values ($1, $2, $3, $4, 10, 10, $5)', [W[k], i, 'image', `s${i}`, JSON.stringify([{ ...box, url: i ? EVIL : GOOD }, { ...box, page: 1 }])]);
+    }
+    eq(await look(null, [GOOD, 'https://else.example/'], W.pub), { [GOOD]: 'check', 'https://else.example/': 'unknown' });
+    eq(await look(null, [GOOD], W.priv), { [GOOD]: 'unknown' });
+    eq(await look(null, [GOOD]), { [GOOD]: 'unknown' });
+    eq(await look(null, [NEWEST], null, U.lockO.id), { [NEWEST]: 'check' });
+    eq(await look(U.plain.id, ['https://else.example/']), { 'https://else.example/': 'check' });
+  });
+  await test('link safety: answers are kept, run out, and a bad link cannot be added', async () => {
+    await keep([{ url: GOOD, bad: false }, { url: EVIL, bad: true, threats: ['MALWARE'], expires: soon() }, { url: WORSE, bad: true, threats: ['MALWARE'], expires: soon() }]);
+    eq(await look(null, [GOOD, EVIL], W.pub), { [GOOD]: 'ok', [EVIL]: 'bad' });
+    const set = 'update pagewright.pages set links = $3 where publication_id = $1 and idx = $2';
+    await denied('lockO', set, [W.pub, 0, JSON.stringify([{ ...box, url: EVIL }])], /may be unsafe/);
+    await as('lockO', set, [W.pub, 1, JSON.stringify([{ ...box, x: 0.2, url: EVIL }])]); // was there already: moving it is fine
+    await as('lockO', 'insert into pagewright.pages (publication_id, idx, type, path, width, height, links) values ($1, 7, $2, $3, 10, 10, $4)', [W.pub, 'image', 's7', JSON.stringify([{ ...box, page: 2 }, { ...box, url: EVIL }, { ...box, url: WORSE }, { ...box, url: GOOD }])]);
+    eq((await linksOf(W.pub, 7)).map((a) => a.url || a.page), [2, EVIL, GOOD], 'a link the book had stays, a new one is left out');
+    await denied('lockO', 'update pagewright.profiles set brand_back_url = $2 where id = $1', [U.lockO.id, EVIL], /may be unsafe/);
+    await denied('lockO', 'update pagewright.profiles set socials = $2 where id = $1', [U.lockO.id, JSON.stringify({ website: EVIL })], /may be unsafe/);
+    await root_("update pagewright.link_checks set expires_at = now() - interval '1 second'");
+    eq(await look(null, [GOOD, EVIL], W.pub), { [GOOD]: 'check', [EVIL]: 'check' });
+  });
+  await test('link safety: a publisher back on Free can still save an edit, and keeps every link', async () => {
+    await keep([{ url: EVIL, bad: true, threats: ['MALWARE'], expires: soon() }]);
+    await root_("update pagewright.pages set links = $2 where publication_id = $1 and idx = 0", [W.priv, JSON.stringify([{ ...box, url: GOOD }])]);
+    await root_("update pagewright.link_checks set expires_at = now() - interval '1 second'");
+    await root_("update pagewright.pages set links = $2 where publication_id = $1 and idx = 1", [W.priv, JSON.stringify([{ ...box, url: EVIL }, { ...box, url: GOOD }])]);
+    await keep([{ url: EVIL, bad: true, threats: ['MALWARE'], expires: soon() }]);
+    await root_("update pagewright.profiles set plan = 'free' where id = $1", [U.lockO.id]);
+    for (const i of [0, 1]) await as('lockO', "insert into pagewright.pages (publication_id, idx, type, path, width, height, links) select publication_id, idx + 100, type, path, width, height, links from pagewright.pages where publication_id = $1 and idx = $2", [W.priv, i]);
+    eq((await linksOf(W.priv, 101)).map((a) => a.url), [EVIL, GOOD]);
+    eq((await linksOf(W.priv, 100)).map((a) => a.url), [GOOD]);
+    await root_("update pagewright.profiles set plan = 'pro' where id = $1", [U.lockO.id]);
+  });
+  await test('link safety: a site the owner blocks stays blocked, tricks with the address included', async () => {
+    await root_("select pagewright.block_site('https://Evil.example/some/page')");
+    const evil = ['https://evil.example/', 'https://a.b.evil.example/x', 'https://EVIL.example./', 'https://good.example@evil.example/', 'https://evil.example\\@good.example/', 'https://e%76il.example/', 'https://evil.example:8443/'];
+    const fine = ['https://notevil.example/', 'https://good.example/?u=evil.example', 'https://good.example/@evil.example'];
+    const got = await look(U.plain.id, [...evil, ...fine]);
+    for (const u of evil) eq(got[u], 'blocked', u);
+    for (const u of fine) ok(got[u] !== 'blocked', u);
+    await root_("select pagewright.unblock_site('evil.example')");
+    eq((await look(U.plain.id, [evil[1]]))[evil[1]], 'check');
+    let err; try { await root_("select pagewright.block_site('com')"); } catch (e) { err = e; } ok(err, 'a whole ending cannot be blocked');
+  });
+  await test('link safety: daily limits hold', async () => {
+    await root_('delete from pagewright.link_check_days');
+    const many = (n, t) => Array.from({ length: n }, (_, i) => `https://${t}${i}.example/`);
+    let checks = 0;
+    for (let k = 0; k < 7; k++) checks += Object.values(await look(U.plain.id, many(50, `k${k}x`))).filter((s) => s === 'check').length;
+    eq(checks, 300);
+    await root_("update pagewright.link_check_days set n = 3000 where who = '*'");
+    eq((await look(U.lockO.id, ['https://fresh.example/']))['https://fresh.example/'], 'unknown');
+    await denied(null, 'select pagewright.link_lookup($1, null, $2)', [sec, JSON.stringify(many(51, 'q').map((url) => ({ url })))], /Too many/);
+  });
+  await test('link reports: one per person, link and day, only for links that are there', async () => {
+    const report = (who, url, why = 'scam', pub = W.pub) => val(who, 'select pagewright.report_link($1, $2, $3)', [url, why, pub]);
+    eq([await report(null, GOOD), await report(null, GOOD, 'virus'), await report(null, 'https://else.example/'), await report(null, GOOD, 'boo'), await report(null, GOOD, 'scam', W.priv)], [true, true, false, false, false]);
+    const l = (await root_('select url, reports::int, reasons, publications, publishers, blocked from pagewright.link_report_list')).rows;
+    eq(l.map((x) => [x.url, x.reports, x.reasons, x.publications, x.blocked]), [[GOOD, 1, 'scam', 'Safe', false]]);
+    ok(!/\d+\.\d+/.test((await root_('select who from pagewright.link_reports')).rows[0].who), 'no address kept');
   });
 }
 

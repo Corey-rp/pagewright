@@ -898,6 +898,7 @@ export async function links(main, pubId) {
   const n = pages.length;
 
   const label = (a) => (a.page ? `Page ${a.page}` : a.url);
+  const blocked = new Set(); // links readers cannot open, see checkLinks()
   const draw = () => {
     host.innerHTML = `
       <header class="dash__head">
@@ -926,13 +927,17 @@ export async function links(main, pubId) {
             <div class="mine__actions"><button class="btn btn--primary btn--small" type="submit">Add link</button><button class="btn btn--small" type="button" data-cancel-draft>Cancel</button></div>
           </form>` : ''}
           <h2 class="linked__h">Links on page ${cur.page}</h2>
-          ${cur.links.length ? `<ol class="linked__list">${cur.links.map((a, i) => `<li><span><b>${i + 1}</b> ${esc(label(a))}</span><button class="btn btn--small" type="button" data-del-link="${i}">Remove</button></li>`).join('')}</ol>` : '<p class="meta">No links on this page yet.</p>'}
+          ${cur.links.length ? `<ol class="linked__list">${cur.links.map((a, i) => `<li><span><b>${i + 1}</b> ${esc(label(a))}${blocked.has(a.url) ? ' <em class="linked__bad">Blocked: this website may be unsafe. <a href="#/help/links-blocked">Why?</a></em>' : ''}</span><button class="btn btn--small" type="button" data-del-link="${i}">Remove</button></li>`).join('')}</ol>` : '<p class="meta">No links on this page yet.</p>'}
           <div class="mine__actions linked__save"><button class="btn btn--primary" type="button" data-save ${dirty && allowed ? '' : 'disabled'}>Save page ${cur.page}</button>${dirty ? '<span class="meta">Unsaved changes</span>' : ''}</div>
         </div>
       </div>`;
     $('#ln-url', host)?.focus();
   };
   draw();
+  c.checkLinks(images.flatMap((p) => p.links.map((a) => a.url)), { pub: pub.id }).then((m) => {
+    m.forEach((v, u) => { if (c.isBlocked(v)) blocked.add(u); });
+    if (blocked.size && host.isConnected && !draft) draw();
+  });
 
   // Drawing a box: positions are measured on the page image, from 0 to 1.
   let start = null;
@@ -968,9 +973,11 @@ export async function links(main, pubId) {
     $$('[data-for]', host).forEach((f) => { f.hidden = f.dataset.for !== e.target.value; });
     $(`[data-for="${e.target.value}"] input`, host)?.focus();
   });
-  host.addEventListener('submit', (e) => {
+  host.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const box = draft;
+    const page = cur;
     const err = $('.form-error', e.target);
     const fail = (m) => { err.textContent = m; err.hidden = false; };
     if (cur.links.length >= 30) return fail('A page can have up to 30 links.');
@@ -985,6 +992,13 @@ export async function links(main, pubId) {
       else if (url && !/^[a-z]+:/i.test(url)) url = `https://${url}`;
       if (!/^(https?:\/\/[^\s<>"]+\.[^\s<>"]+|mailto:[^\s<>"]+)$/i.test(url) || url.length > 500) return fail('Enter a web address such as https://example.com, or an email address.');
       target = { url };
+      const add = $('[type=submit]', e.target);
+      add.disabled = true;
+      add.textContent = 'Checking…';
+      err.hidden = true;
+      const verdict = (await c.checkLinks([url])).get(url);
+      if (draft !== box || cur !== page) return undefined; // cancelled or moved on meanwhile
+      if (c.isBlocked(verdict)) { add.disabled = false; add.textContent = 'Add link'; return fail(c.BAD_LINK); }
     }
     cur.links.push({ ...draft, ...target });
     draft = null;

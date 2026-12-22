@@ -122,14 +122,18 @@ export function cleanSocials(obj) {
 }
 
 /** Row of labelled icon links. `name` is the publisher's display name (for accessible names). */
-export function socialLinksHtml(socials, name, cls = '') {
+export function socialLinksHtml(socials, name, owner = '', cls = '') {
   const clean = cleanSocials(socials);
+  // A website is only shown exactly as it was saved, or the link check could not find it again.
+  if (clean.website !== socials?.website) delete clean.website;
   const keys = NETWORK_KEYS.filter((k) => clean[k]);
   if (!keys.length) return '';
   const who = String(name || 'Publisher');
   return `<ul class="socials ${esc(cls)}" aria-label="${esc(`${who} elsewhere`)}">${keys.map((k) => {
     const n = byKey[k];
     const label = k === 'website' ? `${who}'s website` : `${who} on ${n.label}`;
+    // The website can be anything, so it opens through the notice in leave.js. The networks cannot.
+    if (k === 'website') return `<li><button class="socials__link" type="button" data-out="${esc(clean[k])}" data-out-owner="${esc(owner)}" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(label)}">${glyph(k)}<span>${esc(n.label)}</span></button></li>`;
     return `<li><a class="socials__link" href="${esc(clean[k])}" target="_blank" rel="me noopener noreferrer nofollow ugc" aria-label="${esc(label)}" title="${esc(label)}">${glyph(k)}<span>${esc(n.label)}</span></a></li>`;
   }).join('')}</ul>`;
 }

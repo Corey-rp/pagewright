@@ -170,6 +170,7 @@ export async function getMyProfile() {
 
 export async function updateProfile({ handle, display_name, bio, socials }) {
   await init();
+  if (socials?.website && socials.website !== profile?.socials?.website) await refuseBad(socials.website);
   const row = { handle };
   if (display_name !== undefined) row.display_name = display_name;
   if (bio !== undefined) row.bio = bio;
@@ -181,6 +182,7 @@ export async function updateProfile({ handle, display_name, bio, socials }) {
     .single());
   if (error) {
     if (error.code === '23505') throw new Error('That username is taken. Try another one.');
+    if (error.hint === 'pagewright_link') throw new Error(BAD_LINK);
     if (error.code === '23514' && /socials/.test(error.message || '')) throw new Error('Too many or too long social links.');
     if (error.code === '23514') throw new Error('Usernames use 3 to 30 lowercase letters, numbers or underscores.');
     if (socials !== undefined && missingColumn(error, /socials/)) throw new Error('Social links need the 0003_socials.sql database update. See SETUP-SUPABASE.md.');
@@ -794,6 +796,56 @@ export async function setCollectionItems(id, pubIds) {
   if (error) throw error;
 }
 
+// ------------------------------------------------------------------ link safety (0023, pw-links)
+export const BAD_LINK = 'This website is blocked. It may be unsafe, according to Google or to a report we received, though such lists can be wrong. Check the address, or use another one.';
+/** Whether readers are kept from a link with this verdict. */
+export const isBlocked = (verdict) => verdict === 'bad' || verdict === 'blocked';
+let checksReady = true; // false once we learn the pw-links function is not there
+/**
+ * Looks up web links. Resolves to a Map(url -> 'ok' | 'bad' (on Google's list) | 'blocked' (by us) |
+ * 'unknown') and never fails: a link nobody could check is 'unknown'. `pub` or `owner` says where a reader found them.
+ */
+export async function checkLinks(urls, { pub = null, owner = null } = {}) {
+  const web = [...new Set(urls)].filter((u) => /^https?:\/\//i.test(u || ''));
+  const out = new Map(web.map((u) => [u, 'unknown']));
+  await init();
+  for (let i = 0; i < web.length && checksReady; i += 50) {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/pw-links`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY,
+        ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        ...(bookKey(pub) ? { 'x-pw-pub': pub, 'x-pw-key': bookKey(pub) } : {}),
+      },
+      body: JSON.stringify({ urls: web.slice(i, i + 50), pub, owner }),
+      signal: AbortSignal.timeout(20000),
+    }).catch(() => null);
+    if (res?.status === 404) checksReady = false;
+    if (!res?.ok) break;
+    const got = await res.json().catch(() => null);
+    (got?.links || []).forEach((l) => { if (out.has(l.url) && ['ok', 'bad', 'blocked'].includes(l.state)) out.set(l.url, l.state); });
+  }
+  return out;
+}
+/** Refuses one link the publisher is about to save. */
+async function refuseBad(url) {
+  if (url && isBlocked((await checkLinks([url])).get(url))) throw new Error(BAD_LINK);
+}
+/** Takes blocked links out of the link lists of new pages, and says so. */
+async function withoutBad(lists) {
+  const seen = await checkLinks(lists.flat().map((a) => a.url));
+  const bad = [...seen].filter(([, v]) => isBlocked(v)).length;
+  if (!bad) return lists;
+  toast(`${bad === 1 ? 'A link in your PDF was' : `${bad} links in your PDF were`} left out because ${bad === 1 ? 'it' : 'they'} may be unsafe.`);
+  return lists.map((l) => l.filter((a) => !isBlocked(seen.get(a.url))));
+}
+/** A reader's report. Resolves to true when it was taken. */
+export async function reportLink(url, why, { pub = null, owner = null } = {}) {
+  await init();
+  const { data, error } = await forPub(client.rpc('report_link', { link_url: url, why, pub_id: pub, owner_id: owner }), pub);
+  return !error && data === true;
+}
+
 // ------------------------------------------------------------------ page links (0010)
 /** Image pages of a publication with their link areas, for the link editor (owner only). */
 export async function getLinkPages(pub) {
@@ -813,6 +865,7 @@ export async function getLinkPages(pub) {
 export async function updatePageLinks(rowId, links) {
   await init();
   const { error } = await client.from('pages').update({ links }).eq('id', rowId);
+  if (error?.hint === 'pagewright_link') throw new Error(BAD_LINK);
   if (error) throw planError(error);
 }
 
@@ -890,7 +943,8 @@ export async function importFromPdf(pub, onProgress) {
   await savePageTexts(pub.id, rows.map((r) => ({ path: r.path, text: read.get(r.id)?.text, headings: read.get(r.id)?.headings })));
   const got = [...read.values()];
   const sum = { pages: read.size, text: got.filter((g) => g.text).length, headings: got.reduce((n, g) => n + g.headings.length, 0), links: 0, linksNeedPlan: false };
-  const placed = placeLinks(rows.map((r) => ({ links: read.get(r.id)?.links, doc: r.original_path, docPage: r.original_page })));
+  let placed = placeLinks(rows.map((r) => ({ links: read.get(r.id)?.links, doc: r.original_path, docPage: r.original_page })));
+  if (planFor(pub.teamId) !== 'free') placed = await withoutBad(placed.map((l, i) => (rows[i].links?.length ? [] : l)));
   for (const [i, r] of rows.entries()) {
     if (!placed[i].length || r.links?.length) continue;
     if (planFor(pub.teamId) === 'free') { sum.linksNeedPlan = true; break; }
@@ -1044,7 +1098,8 @@ export async function savePages(pub, items, onProgress) {
   // and goes away with it. Links on pages new to the book come from their PDF.
   const oldAt = new Map(oldRows.map((r) => [r.id, r]));
   const newAt = new Map(items.flatMap((p, i) => (p.existing ? [[p.existing.row.id, i]] : [])));
-  const placed = placeLinks(items.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+  let placed = placeLinks(items.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+  if (planFor(pub.teamId) !== 'free') placed = await withoutBad(placed);
   if (items.some((p) => p.existing && !oldAt.has(p.existing.row.id))) {
     throw new Error('These pages were changed somewhere else. Reload this page and try again.');
   }
@@ -1221,7 +1276,8 @@ export async function publish(meta, pages, cover, original, onProgress) {
     await Promise.all([worker(), worker(), worker()]);
 
     const hasEmbeds = pages.some((p) => p.type === 'embed');
-    const placed = placeLinks(pages.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+    let placed = placeLinks(pages.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+    if (planFor(teamId) !== 'free') placed = await withoutBad(placed);
     const withLinks = planFor(teamId) !== 'free' && placed.some((l) => l.length);
     let rows = pages.map((p, i) => ({
       publication_id: id, idx: i, type: p.type,
@@ -1564,6 +1620,7 @@ export async function saveBranding({ color = '', hideMark = false, backMode = 'p
   backUrl = String(backUrl || '').trim();
   if (backUrl && !/^https:\/\/[^\s<>"]+$/i.test(backUrl)) throw new Error('The link must start with https://');
   if (backUrl.length > 500) throw new Error('That link is too long.');
+  if (backUrl !== cur.backUrl) await refuseBad(backUrl);
   backText = String(backText || '').trim().slice(0, 120);
   const uid = session.user.id;
   const row = {
@@ -1585,6 +1642,7 @@ export async function saveBranding({ color = '', hideMark = false, backMode = 'p
   if (error) {
     if (uploaded) client.storage.from(SUPABASE_BUCKET).remove([uploaded]).catch(() => {});
     if (missingColumn(error, /brand_/)) throw new Error(BRAND_SETUP);
+    if (error.hint === 'pagewright_link') throw new Error(BAD_LINK);
     if (error.hint === 'pagewright_plan' || /needs the Pro plan/i.test(error.message || '')) throw new Error('Branding needs the Pro plan.');
     if (error.code === '23514') throw new Error('One of the branding values is not allowed. Check the colour and the link.');
     throw error;

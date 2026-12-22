@@ -290,6 +290,25 @@ Until it has run, the Link clicks section is not shown and everything else works
 
 Run `supabase/migrations/0022_paid_features.sql` in the SQL Editor, after 0021. It is safe to run again and changes no data. From then on the database refuses a new or changed price unless the publisher is on Pro or Team, and refuses new uploaded videos on Free. Books already for sale keep selling, and published videos keep playing. View counts and the GIF maker are limited by the site, not by the database.
 
+## Link safety (0023 and pw-links)
+
+Checks publishers' web links against Google's Web Risk lists when they are added and again when a reader opens one (an answer is kept for a day). Do these in order; until they are done, links still open, with a notice saying they could not be checked.
+
+1. Run `supabase/migrations/0023_link_safety.sql` in the SQL Editor, after 0022. It is safe to run again and changes nothing outside the `pagewright` schema.
+2. In Google Cloud, choose or create a project with billing on, and enable the **Web Risk API**. Under **APIs & Services > Credentials** create an API key and restrict it to the Web Risk API. The first 100,000 lookups a month are free; the database stops at 3,000 a day, so this use stays below that. A budget alert in Google Cloud is still a good idea.
+3. In Supabase, **Edge Functions > Secrets**, add `WEB_RISK_KEY` with that key. `PW_FUNCTIONS_SECRET` is already there from the payment functions.
+4. Deploy `pw-links` with "Verify JWT" **off**, pasting `supabase/functions/pw-links/index.ts`. Visitors without an account use it too.
+
+To test it, add the link `http://testsafebrowsing.appspot.com/s/malware.html` (a harmless test page of Google's) to a page: it should be refused.
+
+Reports and blocking, in the SQL Editor:
+
+- `select * from pagewright.link_report_list;` shows what readers reported.
+- `select pagewright.block_site('example.com');` blocks a site and everything under it.
+- `select pagewright.unblock_site('example.com');` undoes that.
+
+Google looks at the link itself. A short link (bit.ly and similar) can hide a dangerous site behind it.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.

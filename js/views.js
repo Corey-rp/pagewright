@@ -1012,7 +1012,7 @@ export async function doc(main, id, paid = false) {
     // The publisher's social links (needs 0003_socials.sql; quietly absent without it).
     cloud().then((c) => c.getProfileByHandle(p.publisherHandle)).then((prof) => {
       const slot = $('[data-socials]', main);
-      if (slot && prof?.socials) slot.innerHTML = socialLinksHtml(prof.socials, prof.display_name || prof.handle);
+      if (slot && prof?.socials) slot.innerHTML = socialLinksHtml(prof.socials, prof.display_name || prof.handle, prof.id);
     }).catch(() => {});
   }
   $('[data-download]', main)?.addEventListener('click', () => openDownloadDialog(p, document.body, user));
@@ -1685,7 +1685,7 @@ export async function profile(main, handle) {
         <h1>${esc(prof.display_name || prof.handle)}</h1>
         <p class="meta">@${esc(prof.handle)}</p>
         ${prof.bio ? `<p>${esc(prof.bio)}</p>` : ''}
-        ${socialLinksHtml(prof.socials, prof.display_name || prof.handle)}
+        ${socialLinksHtml(prof.socials, prof.display_name || prof.handle, prof.id)}
         ${user?.id === prof.id ? '<p><a class="text-link" href="#/settings">Edit profile</a></p>' : ''}
       </div>
     </header>

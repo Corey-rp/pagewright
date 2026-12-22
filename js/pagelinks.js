@@ -1,7 +1,8 @@
 // Clickable areas on image pages (0010_page_links.sql). Each area is a box measured on the page
 // image (x, y, w, h from 0 to 1), like pinned comments, so it stays in place at any size, zoom or
-// reading mode. An area opens a web address in a new tab or turns to another page.
+// reading mode. An area opens a web address (after the notice in leave.js), an email, or another page.
 import { esc } from './ui.js';
+import { openLink, isWebLink } from './leave.js';
 
 // Presses on a link must not reach page-flip, or a click would also turn the page.
 const STOP = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'dblclick'];
@@ -41,16 +42,22 @@ export class PageLinks {
           const label = esc(linkLabel(a));
           if (a.page) return `<button class="page-link" type="button" data-goto="${Number(a.page)}" style="${style}" aria-label="${label}" title="${label}"></button>`;
           if (!SAFE_URL.test(a.url || '')) return '';
-          return `<a class="page-link" href="${esc(a.url)}" target="_blank" rel="noopener nofollow ugc" data-k="${k}" style="${style}" aria-label="${label} (opens in a new tab)" title="${label}"></a>`;
+          if (isWebLink(a.url)) return `<button class="page-link" type="button" data-web data-k="${k}" style="${style}" aria-haspopup="dialog" aria-label="${label} (another website)" title="${label}"></button>`;
+          return `<a class="page-link" href="${esc(a.url)}" target="_blank" rel="noopener nofollow ugc" data-k="${k}" style="${style}" aria-label="${label}" title="${label}"></a>`;
         }).join('');
         for (const t of STOP) L.addEventListener(t, (e) => { if (e.target.closest('.page-link')) e.stopPropagation(); }, { passive: true });
         L.addEventListener('click', (e) => {
           const link = e.target.closest('.page-link');
           if (!link) return;
           e.stopPropagation();
+          if ('web' in link.dataset) {
+            const { url } = m.links[Number(link.dataset.k)];
+            openLink(url, { pub: this.r.pub.id, onOpen: () => this.r.reads?.clicked(i + 1, url) });
+          }
           if (link.dataset.goto) { e.preventDefault(); this.r.goTo(Math.min(this.r.n, Math.max(1, Number(link.dataset.goto))) - 1, true); }
         });
-        // Web and email links are counted for the publisher (0021); a middle click opens them too.
+        // Opened links are counted for the publisher (0021): email links here, web links when the
+        // reader goes on from the notice in leave.js.
         const count = (e) => { const a = e.target.closest('a.page-link'); if (a) this.r.reads?.clicked(i + 1, m.links[Number(a.dataset.k)]?.url); };
         L.addEventListener('click', count);
         L.addEventListener('auxclick', (e) => { if (e.button === 1) count(e); });

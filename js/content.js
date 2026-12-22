@@ -27,6 +27,7 @@ const FEATURE_GROUPS = [
       ['Link pages', 'Add a YouTube, Vimeo, Instagram, TikTok, X, Spotify or SoundCloud link as its own page, playable inside the book.'],
       ['Reorder and replace', 'Drag pages into a new order, add more or remove some after publishing. Readers keep the same link.'],
       ['Clickable links', 'Draw a box over part of a page and send readers to your shop, a booking page or another page of the book. Links already in your PDF come along.', 'Starter'],
+      ['Link safety', 'Links to other websites are checked against Google\'s lists of dangerous sites. Readers see where a link goes before it opens, and can report it.'],
     ],
   },
   {
@@ -354,7 +355,10 @@ const HELP = [
   ['collections', 'Collections and links', [
     ['collections', 'Creating a collection', 'In your Dashboard open Collections, give the collection a name and choose Create. Then choose publications to add and put them in order. Collections show as tabs on your profile. Free accounts can have up to 3.'],
     ['links', 'Adding clickable links to a page', 'In your Dashboard choose Links next to a publication. Drag a box over part of a page, choose a web address or another page, and Save the page. Links work on photo and PDF pages (Starter and above). Links that are already in your PDF are added for you.'],
-    ['links-safety', 'Which web addresses can I link to?', 'Addresses starting with https:// or http://, and email addresses. Links always open in a new tab.'],
+    ['links-safety', 'Which web addresses can I link to?', 'Addresses starting with https:// or http://, and email addresses. Websites known to be dangerous are refused. Links open in a new tab.'],
+    ['links-notice', 'What happens when a reader opens a link?', 'A notice shows which website the link goes to, and we check it against Google\'s lists of dangerous sites. The reader then opens it or stays. A dangerous website cannot be opened from the notice. If the check does not answer, the notice says so and the reader decides. No check finds everything, so take care with passwords and payments on any site. Links to a page in the same publication and email links open without a notice.'],
+    ['links-blocked', 'My link is blocked. What can I do?', 'The website is on one of Google\'s lists of dangerous sites, or we blocked it after a report. These lists are not perfect: a risky site can be missing, and a safe one can be on them. Your link stays on the page, but nobody can open it. If it is your site, it may have been hacked: Google Search Console shows what was found and how to ask for a new review. We check again regularly, so the link works once Google clears it. If you think it is a mistake, write to us through Contact.'],
+    ['links-report', 'Reporting a harmful link', 'Open the link, and in the notice choose Report this link. Say what is wrong and send it. You do not need an account. We look at reports ourselves; a report does not block a link by itself.'],
   ]],
   ['account', 'Account and plans', [
     ['plan', 'Seeing your plan', 'Your plan shows in the account menu at the top right, in Profile settings and under Plan in your Dashboard.'],
@@ -610,7 +614,7 @@ export const LEGAL = {
   operator: 'Pagewright',   // the person or business that runs the site
   email: 'reupd.business@gmail.com', // public contact address
   region: 'the State of Georgia, USA', // governing law
-  updated: 'December 14, 2026',
+  updated: 'December 22, 2026',
 };
 const contact = () => (LEGAL.email ? `<a href="mailto:${LEGAL.email}">${LEGAL.email}</a>` : 'the <a href="#/help">Help center</a>');
 
@@ -625,7 +629,7 @@ const LEGAL_PAGES = {
       ['p', 'You need to be at least 13 to create an account, and at least 18 (or have a parent or guardian\'s permission) to buy or sell. Keep your password to yourself; you are responsible for what happens under your account. Tell us if you think someone else has used it.'],
       ['h', 'Your publications'],
       ['p', 'You keep every right to what you publish. You give us permission to store, process, display and deliver it, including page images, thumbnails and covers, in the ways your settings allow (public, unlisted, password-protected, private, embeds, downloads and sharing). This permission ends when you delete the publication, except for copies readers already downloaded and for publications that people have bought (see Selling).'],
-      ['p', 'Only publish material you own or have permission to use. Do not publish anything illegal, hateful, sexually explicit involving minors, harassing, deceptive, or that infringes someone else\'s copyright, trademark or privacy. We may remove publications or comments that break these rules and suspend accounts that keep doing so. To report content, including copyright complaints, contact us at ' + contact() + ' with a link to it.'],
+      ['p', 'Only publish material you own or have permission to use. Do not publish anything illegal, hateful, sexually explicit involving minors, harassing, deceptive, or that infringes someone else\'s copyright, trademark or privacy. Do not link to scams, malware or other harmful websites; we block such links. We may remove publications or comments that break these rules and suspend accounts that keep doing so. To report content, including copyright complaints, contact us at ' + contact() + ' with a link to it.'],
       ['h', 'Using the site'],
       ['p', 'Do not try to get around the paywall, other people\'s privacy settings or our limits, overload or attack the service, or scrape it in bulk. Reading, sharing links and embedding publications the way the site offers is welcome.'],
       ['h', 'Selling publications'],
@@ -661,6 +665,8 @@ const LEGAL_PAGES = {
         '<strong>Purchases and sales:</strong> what was bought, when, the price, the fee and the Stripe payment reference. Your card details go straight to Stripe; we never see or store them.',
         '<strong>Reading statistics:</strong> for publishers, anonymous counts of which pages and links in a publication were opened and for how long. They are not linked to your account and contain no IP address.',
         '<strong>Tries at a publication password:</strong> how many were wrong, with a one-way code made from the network address, to stop guessing. We do not store the address itself. Codes older than a day are deleted at the next try, and all of them go with the publication or its password.',
+        '<strong>Reports about links:</strong> the link, the reason you chose and the day, with a one-way code made from the network address so nobody can report the same link many times. We do not store the address itself. Reports older than 180 days are deleted when a new one arrives.',
+        '<strong>Link checks:</strong> links to other websites with the result, and for people who are signed in, how many links their account had checked that day, but not which ones. Results are used for a day, or as long as Google allows, and the counts are deleted after about a week.',
         '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
       ]],
       ['h', 'What stays on your device'],
@@ -673,6 +679,7 @@ const LEGAL_PAGES = {
         '<a href="https://supabase.com/privacy" rel="noopener">Supabase</a>: accounts, database and file storage.',
         '<a href="https://stripe.com/privacy" rel="noopener">Stripe</a>: payments, and identity checks and payouts for publishers who sell. Stripe receives a buyer\'s email address and payment details.',
         '<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub Pages</a>: delivers the website itself (and may log visits as any web host does).',
+        '<a href="https://policies.google.com/privacy" rel="noopener">Google</a> Web Risk: checks links to other websites. We send only the link, from our server, with nothing about the person who added or opened it.',
         'Umami, hosted on <a href="https://vercel.com/legal/privacy-policy" rel="noopener">Vercel</a>: the cookieless page view counts.',
       ]],
       ['p', 'Publishers see sales of their own publications (date, price, fee) but not buyers\' email addresses or card details. We may share information when the law requires it.'],

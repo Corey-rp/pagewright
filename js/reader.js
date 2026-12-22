@@ -605,7 +605,7 @@ export class Reader {
       page.innerHTML = `<div class="pw-sheet pw-sheet--brand">
         ${b.logoUrl ? `<img class="pw-back__logo" src="${esc(b.logoUrl)}" alt="">` : ''}
         ${text ? `<p class="pw-back__text">${esc(text)}</p>` : ''}
-        ${url ? `<a class="pw-back__link" href="${esc(url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(text ? 'Visit' : label)}</a>` : ''}
+        ${url ? `<button class="pw-back__link" type="button" data-out="${esc(url)}" data-out-pub="${esc(this.pub.id)}" aria-haspopup="dialog">${esc(text ? 'Visit' : label)}</button>` : ''}
         ${mark ? `<span class="pw-back__corner">${mark}</span>` : ''}
       </div>`;
     } else {
@@ -958,6 +958,7 @@ export class Reader {
     this.on(this.els.slider, 'change', () => this.goTo(Number(this.els.slider.value) - 1));
 
     this.on(window, 'keydown', (e) => {
+      if (document.querySelector('dialog[open]')) return; // keys belong to the dialog, even with nothing in it focused
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, .pw-embed, [contenteditable="true"]')) return;
       // While reading as text the keys scroll the text, as on any page.

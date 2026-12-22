@@ -11,6 +11,7 @@ import { esc, toast, icon, $ } from './ui.js';
 import { handoff } from './skeleton.js';
 import { trackView } from './analytics.js';
 import './a11y.js';
+import './leave.js';
 
 const mainEl = document.getElementById('main');
 // Each navigation draws into its own element inside <main>. A slow page that finishes after the
