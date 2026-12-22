@@ -299,7 +299,7 @@ export async function pricing(main) {
       <p class="plan__pitch">${p.pitch}</p>
       <div class="plan__cta">${cta(p)}</div>
       ${p.lead ? `<p class="plan__lead">${p.lead}</p>` : ''}
-      <ul class="plan__list">${planCardFeatures(p.id).map((f) => `<li>${esc(f.text)}${f.soon ? ' <span class="soon">Coming soon</span>' : ''}</li>`).join('')}</ul>
+      <ul class="plan__list">${planCardFeatures(p.id).map((f) => `<li>${esc(f.text)}${f.soon ? ' <span class="soon">Coming soon</span>' : ''}${f.fresh ? ' <span class="tag-pro">New</span>' : ''}</li>`).join('')}</ul>
     </section>`;
   };
   const cell = (v, soon) => (soon ? '<span class="soon">Coming soon</span>' : v === true ? `<span class="cmp__yes" role="img" aria-label="Included"></span>`
@@ -313,7 +313,7 @@ export async function pricing(main) {
       }).join('')}</tr></thead>
       ${PLAN_FEATURES.map((g) => `<tbody>
         <tr class="cmp__group"><th scope="rowgroup" colspan="${PLANS.length + 1}">${g.section}</th></tr>
-        ${g.rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th>${PLANS.map((pl) => `<td class="${pl.featured ? 'is-featured' : ''}">${cell(r[pl.id], isSoon(r, pl.id))}</td>`).join('')}</tr>`).join('')}
+        ${g.rows.map((r) => `<tr><th scope="row">${esc(r.label)}${r.fresh ? ' <span class="tag-pro">New</span>' : ''}</th>${PLANS.map((pl) => `<td class="${pl.featured ? 'is-featured' : ''}">${cell(r[pl.id], isSoon(r, pl.id))}</td>`).join('')}</tr>`).join('')}
       </tbody>`).join('')}
     </table>`;
   main.innerHTML = `

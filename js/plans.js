@@ -4,6 +4,7 @@
 // A row is { label, free, starter, pro, team } plus optional keys:
 //   card  the short line for the plan cards, shown on the first plan that has the row (or whose
 //         value changes). A string, or a function of the value. Rows without it show only in the table.
+//   fresh true shows a New tag beside the feature. Take it off after a while.
 //   soon  true when the feature is promised but not built yet. Every cell that differs from the
 //         Free cell (the baseline that exists today) shows a "Coming soon" tag. When the feature
 //         ships, delete `soon: true`: nothing else changes.
@@ -37,8 +38,12 @@ export const PLAN_FEATURES = [
     { label: 'Full screen', ...ALL },
     { label: 'Page overview and contents', ...ALL },
     // js/booktext.js, 0019_page_text.sql (PDF pages with real text)
-    { label: 'Search inside PDF books, and read them as text', ...ALL, card: 'Search inside PDF books, and read them as text' },
+    { label: 'Search inside PDF books, and read them as text', ...ALL, card: 'Search inside PDF books, and read them as text', fresh: true },
     { label: 'Page-turn sound', ...ALL },
+    // js/reader.js, localStorage pw:last
+    { label: 'Continue reading where you stopped', ...ALL },
+    // js/a11y.js
+    { label: 'Accessibility settings: text size, contrast, less motion', ...ALL, card: 'Accessibility settings for every reader', fresh: true },
     // index.html:5 viewport; reader shows one page on phones
     { label: 'Phones and tablets', ...ALL },
   ] },
@@ -62,7 +67,7 @@ export const PLAN_FEATURES = [
     // 0007_plans.sql:29-33: unlisted needs Starter, Pro or Team
     { label: 'Unlisted publications', free: false, starter: true, pro: true, team: true, card: 'Unlisted publications' },
     // 0020_book_passwords.sql: a password needs Pro or Team
-    { label: 'Password-protected publications', free: false, starter: false, pro: true, team: true, card: 'Password-protected publications' },
+    { label: 'Password-protected publications', free: false, starter: false, pro: true, team: true, card: 'Password-protected publications', fresh: true },
     // 0007_plans.sql:34-37: private needs Pro or Team
     { label: 'Private publications', free: false, starter: false, pro: true, team: true, card: 'Private publications' },
   ] },
@@ -91,6 +96,8 @@ export const PLAN_FEATURES = [
     // 0008_stats.sql:124,143,147: full_stats is pro and team
     { label: 'Readers on every page', free: false, starter: false, pro: true, team: true, card: 'Readers on every page and where they stop' },
     { label: 'Where readers stop', free: false, starter: false, pro: true, team: true },
+    // 0021_link_clicks.sql: link_stats() refuses other plans
+    { label: 'Clicks on each link', free: false, starter: false, pro: true, team: true, card: 'Clicks on each link in your pages', fresh: true },
     // js/dashboard.js stats(): the Download CSV button shows whenever getStats data does (starter and up), and exports only what the page shows
     { label: 'Download statistics as CSV', free: false, starter: true, pro: true, team: true },
   ] },
@@ -123,7 +130,7 @@ export const isSoon = (row, planId) => !!row.soon && !!row[planId] && row[planId
 
 /**
  * The "Everything in X, plus" list for one plan: rows with a `card` line whose value is on for
- * this plan and is new or different from the plan before it. Returns [{ text, soon }].
+ * this plan and is new or different from the plan before it. Returns [{ text, soon, fresh }].
  */
 export function planCardFeatures(planId) {
   const i = PLAN_IDS.indexOf(planId);
@@ -136,7 +143,7 @@ export function planCardFeatures(planId) {
       if (!v) continue;
       if (prev && r[prev] === v) continue;
       const text = typeof r.card === 'function' ? r.card(v) : r.card;
-      if (text) out.push({ text, soon: isSoon(r, planId) });
+      if (text) out.push({ text, soon: isSoon(r, planId), fresh: !!r.fresh });
     }
   }
   return out;

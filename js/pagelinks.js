@@ -50,6 +50,10 @@ export class PageLinks {
           e.stopPropagation();
           if (link.dataset.goto) { e.preventDefault(); this.r.goTo(Math.min(this.r.n, Math.max(1, Number(link.dataset.goto))) - 1, true); }
         });
+        // Web and email links are counted for the publisher (0021); a middle click opens them too.
+        const count = (e) => { const a = e.target.closest('a.page-link'); if (a) this.r.reads?.clicked(i + 1, m.links[Number(a.dataset.k)]?.url); };
+        L.addEventListener('click', count);
+        L.addEventListener('auxclick', (e) => { if (e.button === 1) count(e); });
         host.append(L);
         pageEl.setAttribute('role', 'group');
       });

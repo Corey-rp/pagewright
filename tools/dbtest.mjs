@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0020 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0021 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -757,6 +757,86 @@ async function main() {
     eq((await root_('select (select count(*) from pagewright.book_locks)::int + (select count(*) from pagewright.unlock_tries)::int as c')).rows[0].c, 0);
   });
 
+  // ---------------------------------------------------------------- 0021 link clicks
+  await test('0021 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0021_link_clicks.sql'), 'utf8'));
+  });
+  const L = { pub: uuid(700), team: uuid(701), lock: uuid(702) };
+  const SHOP = 'https://shop.example/mug'; const MAIL = 'mailto:hi@shop.example';
+  const box = { x: 0.1, y: 0.1, w: 0.2, h: 0.2 };
+  const linked = async (user, id, extra) => {
+    await makePub(user, { id, owner: U.lockO.id, title: 'Links', ...extra });
+    for (const [i, links] of [[0, [{ ...box, url: SHOP }, { ...box, page: 2 }]], [1, [{ ...box, url: SHOP }, { ...box, url: MAIL }]]]) {
+      await as(user, 'insert into pagewright.pages (publication_id, idx, type, path, width, height, links) values ($1, $2, $3, $4, 10, 10, $5)', [id, i, 'image', `p${i}`, JSON.stringify(links)]);
+    }
+  };
+  const click = (who, sid, id, page, url, pages = [page]) => as(who, 'select pagewright.record_click($1, $2, $3, $4, $5)', [sid, id, pages, page, url]);
+  const clicksOf = async (id) => (await root_('select count(*)::int as c from pagewright.link_clicks where publication_id = $1', [id])).rows[0].c;
+
+  await test('link clicks: counted once per visit and link, with the visit itself', async () => {
+    await head({});
+    await root_("update pagewright.profiles set plan = 'pro' where id = $1", [U.lockO.id]);
+    await linked('lockO', L.pub);
+    const [a, b, c] = [uuid(710), uuid(711), uuid(712)];
+    await click(null, a, L.pub, 1, SHOP); await click(null, a, L.pub, 1, SHOP);
+    await click(null, a, L.pub, 2, SHOP); await click('plain', b, L.pub, 1, SHOP);
+    await as(null, 'select pagewright.record_reading($1, $2, $3)', [c, L.pub, [1, 2]]);
+    const s = await val('lockO', 'select pagewright.link_stats($1, 30)', [L.pub]);
+    eq(Number(s.clicked), 2);
+    eq(s.links.map((l) => [l.page, l.url, l.readers]), [[1, SHOP, 2], [2, SHOP, 1]]);
+    const g = await val('lockO', 'select pagewright.get_stats($1, 30)', [L.pub]);
+    eq([Number(g.readers), g.by_page.map((x) => Number(x.readers))], [3, [3, 2]], 'a click counts as reading its page');
+  });
+
+  await test('link clicks: made-up links, the publisher, private books and other sessions are ignored', async () => {
+    const n = await clicksOf(L.pub);
+    await click(null, uuid(713), L.pub, 1, 'https://evil.example/'); await click(null, uuid(713), L.pub, 1, MAIL);
+    await click(null, uuid(713), L.pub, 1, null); await click(null, uuid(713), L.pub, 99, SHOP); await click(null, uuid(713), L.pub, 1, 'x'.repeat(501));
+    await click('lockO', uuid(714), L.pub, 1, SHOP);
+    await click(null, uuid(710), uuid(799), 1, SHOP);
+    eq(await clicksOf(L.pub), n);
+    await linked('lockO', L.team); // borrowing a visit of another book
+    await click(null, uuid(710), L.team, 1, SHOP); eq(await clicksOf(L.team), 0);
+    await root_("update pagewright.publications set visibility = 'private' where id = $1", [L.pub]);
+    await click(null, uuid(712), L.pub, 1, SHOP); eq(await clicksOf(L.pub), n, 'private');
+    await root_("update pagewright.publications set visibility = 'public' where id = $1", [L.pub]);
+    for (const who of [null, 'plain', 'lockO']) {
+      await denied(who, 'select * from pagewright.link_clicks', [], /permission denied/);
+      await denied(who, "insert into pagewright.link_clicks (session_id, publication_id, page, url) values ($1, $2, 1, 'x')", [uuid(712), L.pub], /permission denied/);
+    }
+  });
+
+  await test('link clicks: a password book counts only with its key', async () => {
+    await linked('lockO', L.lock, { visibility: 'password' });
+    await as('lockO', 'select pagewright.set_book_password($1, $2)', [L.lock, 'link password']);
+    await click(null, uuid(715), L.lock, 1, SHOP); eq(await clicksOf(L.lock), 0);
+    await head({ 'cf-connecting-ip': '9.9.9.9' });
+    const { key } = await val(null, 'select pagewright.unlock_book($1, $2)', [L.lock, 'link password']);
+    await head({ 'x-pw-pub': L.lock, 'x-pw-key': key });
+    await click(null, uuid(715), L.lock, 1, SHOP); eq(await clicksOf(L.lock), 1);
+    await head({});
+    await click(null, uuid(715), L.lock, 2, MAIL); eq(await clicksOf(L.lock), 1, 'the open visit does not help without the key');
+  });
+
+  await test('link clicks: only the publisher on Pro or Team, or the team, sees them; deleting clears them', async () => {
+    const ask = 'select pagewright.link_stats($1, 30)';
+    await denied(null, ask, [L.pub], /permission denied/);
+    await denied('plain', ask, [L.pub], /not yours/);
+    await denied('lockO', ask, [uuid(799)], /not yours/);
+    for (const plan of ['free', 'starter']) {
+      await root_('update pagewright.profiles set plan = $2 where id = $1', [U.lockO.id, plan]);
+      await denied('lockO', ask, [L.pub], /Pro plan/);
+    }
+    await root_("update pagewright.profiles set plan = 'team' where id = $1", [U.lockO.id]);
+    const team = (await root_("select id from pagewright.teams where handle = 'locks'")).rows[0].id;
+    await root_('update pagewright.publications set team_id = $1 where id = $2', [team, L.team]);
+    await click(null, uuid(716), L.team, 2, MAIL); await click('lockV', uuid(717), L.team, 2, MAIL);
+    for (const who of ['lockO', 'lockE', 'lockV']) eq(Number((await val(who, ask, [L.team])).clicked), 1, `${who}, own visits left out`);
+    await denied('plain', ask, [L.team], /not yours/);
+    await denied('lockV', ask, [L.pub], /not yours/);
+    await root_('delete from pagewright.publications where id = any($1)', [[L.pub, L.team, L.lock]]);
+    eq((await root_('select count(*)::int as c from pagewright.link_clicks')).rows[0].c, 0);
+  });
 }
 
 try { await main(); } catch (e) { console.error(e); results.push(['setup', false, e.message]); }

@@ -14,6 +14,7 @@ export class ReadTracker {
     this.embed = embed;
     this.sid = crypto.randomUUID();
     this.pages = new Set();
+    this.clicks = new Set();
     this.sent = 0;
     this.visibleMs = 0;
     this.visibleSince = document.visibilityState === 'visible' ? performance.now() : null;
@@ -40,6 +41,15 @@ export class ReadTracker {
   seen(...pages) {
     if (!this.enabled) return;
     pages.forEach((p) => Number.isInteger(p) && p > 0 && this.pages.size < 300 && this.pages.add(p));
+  }
+
+  /** A web or email link opened on a page (1-based). Each link counts once per visit (0021_link_clicks.sql). */
+  clicked(page, url) {
+    if (!this.enabled || !url || this.clicks.has(`${page} ${url}`)) return;
+    this.clicks.add(`${page} ${url}`);
+    this.seen(page);
+    const body = { sid: this.sid, pub_id: this.pubId, read_pages: [...this.pages], on_page: page, link_url: url, secs: this.seconds(), is_embed: this.embed };
+    cloud().then((c) => c?.recordClick(body)).catch(() => {});
   }
 
   flush(leaving = false) {

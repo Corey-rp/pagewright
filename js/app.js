@@ -184,7 +184,7 @@ const MENUS = {
       ['search', 'Search and read as text', 'Find a word in a PDF book, or read it plain', '#/help/pdf-text', true],
       ['lock', 'Password books', 'Share with clients or members, no account', '#/help/book-password', true],
       ['code', 'Embed', 'Put the reader on your own website', '#/help/embed'],
-      ['chart', 'Statistics', 'Readers, pages read and where they stop', '#/help/plans-stats'],
+      ['chart', 'Statistics', 'Readers, pages read and links clicked', '#/help/link-clicks', true],
       ['link', 'Clickable links', 'To your shop, or kept from your PDF', '#/help/links'],
       ['play', 'Video and media', 'YouTube, Vimeo and your own video', '#/help/file-types'],
       ['image', 'Promo kit', 'Share images made from your cover', '#/help/promo-kit'],

@@ -712,11 +712,11 @@ export async function deletePub(pub) {
  * the page is closing. Fails quietly when the database has not had 0008 yet.
  */
 let statsReady = true;
-export async function recordReading(body) {
-  if (!statsReady) return;
+/** Sends one call that must survive the page being closed. Resolves to the HTTP status, or 0. */
+async function beacon(fn, body) {
   await init();
   const token = session?.access_token || SUPABASE_ANON_KEY;
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_reading`, {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: 'POST',
     keepalive: true,
     headers: {
@@ -726,7 +726,24 @@ export async function recordReading(body) {
     },
     body: JSON.stringify(body),
   }).catch(() => null);
-  if (res?.status === 404) statsReady = false;
+  return res?.status || 0;
+}
+export async function recordReading(body) {
+  if (statsReady && await beacon('record_reading', body) === 404) statsReady = false;
+}
+let clicksReady = true; // false once the database says 0021_link_clicks.sql has not run
+export async function recordClick(body) {
+  if (clicksReady && await beacon('record_click', body) === 404) clicksReady = false;
+}
+/** Link clicks of one publication: { clicked, links: [{ page, url, readers }] }, or null before 0021. */
+export async function linkStats(pubId, days = 30) {
+  await init();
+  const { data, error } = await client.rpc('link_stats', { pub_id: pubId, days });
+  if (error) {
+    if (teamRpcMissing(error)) return null;
+    throw error;
+  }
+  return data;
 }
 
 // ------------------------------------------------------------------ collections (0009)

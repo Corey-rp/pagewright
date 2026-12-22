@@ -63,6 +63,7 @@ const FEATURE_GROUPS = [
       ['Views', 'A running count for every publication, on every plan.'],
       ['Readers over time', 'Readers per day, how many pages they read and how long they stay.', 'Starter'],
       ['Every page', 'Readers on each page and the page where they stop, so you know what holds attention.', 'Pro'],
+      ['Link clicks', 'How many readers opened each link in your pages, such as a product in a catalogue.', 'Pro'],
     ],
   },
 ];
@@ -223,7 +224,7 @@ const GUIDES = [
       ['h', 'Days follow UTC'],
       ['p', 'Days start at midnight UTC, so late evening readers in the Americas count toward the next day.'],
       ['h', 'Take it into a spreadsheet'],
-      ['p', 'On Starter, Pro and Team, choose Download CSV at the top of the Statistics page. The file holds the same numbers for the period you picked: each publication, readers per day and, on Pro and Team, readers on each page.'],
+      ['p', 'On Starter, Pro and Team, choose Download CSV at the top of the Statistics page. The file holds the same numbers for the period you picked: each publication, readers per day and, on Pro and Team, readers on each page and link clicks.'],
     ],
   },
   {
@@ -308,8 +309,9 @@ const HELP = [
   ]],
   ['stats', 'Statistics', [
     ['what-counts', 'What counts as a view or a reader?', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits and private publications are not counted.'],
-    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro and Team add all-time history, readers on each page and where readers stop. On Starter, Pro and Team, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
-    ['privacy-stats', 'Do statistics track readers?', 'No. Statistics store which pages were shown during a visit and how long it lasted. No account, IP address or browser details are kept with them.'],
+    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro and Team add all-time history, readers on each page, where readers stop and clicks on each link. On Starter, Pro and Team, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
+    ['link-clicks', 'Counting clicks on your links', 'Open Statistics and choose a publication. Link clicks lists each web or email link with its page, how many readers opened it, and what share of that page\'s readers that is. A reader who clicks the same link twice in one visit counts once. Links that jump to another page of the book are not counted, and neither are your own visits. You see totals only, never which person clicked. Comes with Pro and Team.'],
+    ['privacy-stats', 'Do statistics track readers?', 'No. Statistics store which pages were shown during a visit, which of the book\'s links were opened and how long it lasted. No account, IP address or browser details are kept with them.'],
   ]],
   ['collections', 'Collections and links', [
     ['collections', 'Creating a collection', 'In your Dashboard open Collections, give the collection a name and choose Create. Then choose publications to add and put them in order. Collections show as tabs on your profile. Free accounts can have up to 3.'],
@@ -386,6 +388,7 @@ const GO = {
   'book-password-change': ['Open your Dashboard', '#/dashboard'],
   'what-counts': ['Open Statistics', '#/dashboard/stats'],
   'plans-stats': ['Open Statistics', '#/dashboard/stats'],
+  'link-clicks': ['Open Statistics', '#/dashboard/stats'],
   collections: ['Open Collections', '#/dashboard/collections'],
   links: ['Open your Dashboard', '#/dashboard'],
   plan: ['See your plan', '#/dashboard/plan'],
@@ -618,7 +621,7 @@ const LEGAL_PAGES = {
         '<strong>What you publish:</strong> your files, page images, the text and contents list of your PDFs, titles, descriptions, collections, page links and settings.',
         '<strong>Comments</strong> you post, with your handle.',
         '<strong>Purchases and sales:</strong> what was bought, when, the price, the fee and the Stripe payment reference. Your card details go straight to Stripe; we never see or store them.',
-        '<strong>Reading statistics:</strong> for publishers, anonymous counts of which pages were opened and for how long. They are not linked to your account and contain no IP address.',
+        '<strong>Reading statistics:</strong> for publishers, anonymous counts of which pages and links in a publication were opened and for how long. They are not linked to your account and contain no IP address.',
         '<strong>Tries at a publication password:</strong> how many were wrong, with a one-way code made from the network address, to stop guessing. We do not store the address itself. Codes older than a day are deleted at the next try, and all of them go with the publication or its password.',
         '<strong>Site analytics:</strong> page views counted by a cookieless analytics tool (Umami), without cookies and without storing IP addresses, to see which pages are used.',
       ]],

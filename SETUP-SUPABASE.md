@@ -280,6 +280,12 @@ It adds a fourth visibility, **Password** (Pro and Team). Passwords are stored s
 
 Until it has run, the Password choice is not shown and everything else works as before.
 
+## Link clicks (0021)
+
+Run `supabase/migrations/0021_link_clicks.sql` in the SQL Editor, after 0020. It is safe to run again and changes nothing outside the `pagewright` schema. It counts how many readers open each web or email link on a page, and shows it under Statistics for Pro and Team. Clicks are kept with the anonymous reading session, once per reader and link. Counting starts when it has run; earlier clicks were never recorded.
+
+Until it has run, the Link clicks section is not shown and everything else works as before.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.

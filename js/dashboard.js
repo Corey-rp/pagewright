@@ -9,6 +9,7 @@ import { requireUser, planOf, planName, coverHtml } from './views.js';
 import { formatPrice, CURRENCIES } from './sales.js';
 import { makeLogo, MediaError } from './media.js';
 import { toCsv, downloadCsv } from './csv.js';
+import { linkLabel } from './pagelinks.js';
 
 const NAV = [
   ['publications', 'Publications', '#/dashboard'],
@@ -185,7 +186,27 @@ function bindTips(root) {
 }
 
 /** The statistics on screen as CSV rows: only what this plan's page already shows. */
-function statsRows({ pub, pubs, data, range }) {
+const pageReaders = (data, page) => Number((data.by_page || []).find((r) => r.page === page)?.readers) || 0;
+/** "25%", or "-" without readers. A click always counts as a reader of its page, so this stays at or under 100. */
+const shareOf = (n, all) => {
+  const pct = all ? Math.min(100, (Number(n) || 0) / all * 100) : null;
+  return pct === null ? '-' : pct > 0 && pct < 1 ? 'under 1%' : `${Math.round(pct)}%`;
+};
+/** Link clicks for one publication (0021_link_clicks.sql). */
+function linkClicks(clicks, data, mayEdit) {
+  const readers = Number(data.readers) || 0;
+  return `
+      <section class="dash__section" aria-labelledby="h-links">
+        <h2 id="h-links">Link clicks</h2>
+        ${clicks.links.length ? `<p class="meta">${fmt(clicks.clicked)} of ${fmt(readers)} ${readers === 1 ? 'reader' : 'readers'} (${shareOf(clicks.clicked, readers)}) opened a link. Each reader counts once per link. Share is out of the readers who saw that page.${clicks.links.length >= 200 ? ' These are the 200 most clicked links.' : ''}</p>
+        <div class="cmp-scroll" tabindex="0" role="region" aria-labelledby="h-links"><table class="dash-table link-table">
+          <thead><tr><th scope="col">Link</th><th scope="col">Page</th><th scope="col">Clicked</th><th scope="col">Share</th></tr></thead>
+          <tbody>${clicks.links.map((l) => `<tr><th scope="row" title="${esc(l.url)}">${esc(linkLabel({ url: l.url }))}</th><td>${fmt(l.page)}</td><td>${fmt(l.readers)}</td><td>${shareOf(l.readers, pageReaders(data, l.page))}</td></tr>`).join('')}</tbody>
+        </table></div>` : `<p class="meta">No clicks in this period. Clicks on web and email links show up here.${mayEdit ? ' To add links to your pages, choose Links next to the book under <a href="#/me">Publications</a>.' : ''}</p>`}
+      </section>`;
+}
+
+function statsRows({ pub, pubs, data, range, clicks }) {
   const rows = [
     ['Pagewright statistics'],
     ['Scope', pub ? pub.title : 'All publications'],
@@ -212,6 +233,10 @@ function statsRows({ pub, pubs, data, range }) {
     rows.push([], ['Page', 'Readers on page', 'Readers who stopped here']);
     for (let i = 1; i <= (pub.pages || 0); i++) {
       rows.push([i, Number((data.by_page || []).find((r) => r.page === i)?.readers) || 0, Number((data.stops || []).find((r) => r.page === i)?.readers) || 0]);
+    }
+    if (clicks) {
+      rows.push([], ['Readers who clicked a link', Number(clicks.clicked) || 0], ['Link', 'Page', 'Readers who clicked', 'Share of readers on that page']);
+      for (const l of clicks.links) rows.push([l.url, l.page, Number(l.readers) || 0, shareOf(l.readers, pageReaders(data, l.page))]);
     }
   }
   return rows;
@@ -264,9 +289,11 @@ export async function stats(main, pubId = null) {
 
   let pubs = [];
   let data = null;
+  let clicks = null;
   try {
     const getData = () => (team ? c.teamStats(team.team_id, pubId, range) : c.getStats(pubId, range));
-    [pubs, data] = await Promise.all([c.myPubs(team?.team_id), maxDays ? getData() : Promise.resolve(null)]);
+    [pubs, data, clicks] = await Promise.all([c.myPubs(team?.team_id), maxDays ? getData() : null,
+      pubId && maxDays > 30 ? c.linkStats(pubId, range).catch((err) => { console.warn(err); return null; }) : null]);
   } catch (err) {
     host.innerHTML = `<header class="dash__head"><h1>Statistics</h1></header><p class="notice">${esc(err.message)}</p>`;
     return null;
@@ -319,7 +346,7 @@ export async function stats(main, pubId = null) {
         <h2 id="h-stops">Where readers stop</h2>
         <p class="meta">The furthest page each reader reached.</p>
         ${barChart(Array.from({ length: pub.pages || 0 }, (_, i) => ({ label: String(i + 1), tip: `Stopped at page ${i + 1}`, value: Number((data.stops || []).find((r) => r.page === i + 1)?.readers || 0) })), { title: 'Where readers stop', axisLabel: 'Page' })}
-      </section>` : upsell('Readers on each page and where readers stop', 'Pro')) : ''}
+      </section>${clicks ? linkClicks(clicks, data, !team || team.role !== 'viewer') : ''}` : upsell('Readers on each page, where readers stop and link clicks', 'Pro')) : ''}
     ${!pub ? `
       <section class="dash__section" aria-labelledby="h-pubs">
         <h2 id="h-pubs">By publication</h2>
@@ -339,7 +366,7 @@ export async function stats(main, pubId = null) {
   host.addEventListener('click', (e) => {
     if (e.target.closest('[data-csv]') && data) {
       const slug = (pub ? pub.title : team ? `team-${team.handle}` : 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'all';
-      downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range })));
+      downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range, clicks })));
       return;
     }
     const b = e.target.closest('[data-range]');
