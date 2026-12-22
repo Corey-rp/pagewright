@@ -544,6 +544,12 @@ async function main() {
     await denied('outsider', T2, [id, path(9), 'x', '[]'], /row-level security/); // no such page
     await denied('outsider', T2, [id, 'a/b/c', 'x', '[]'], /page_texts_path_check|row-level security/);
     await denied('outsider', 'update pagewright.page_texts set body = $2 where publication_id = $1', [id, 'x'.repeat(20001)], /page_texts_body_check/);
+    // "Bring in" a second time: the site upserts, and the new text must replace the old.
+    const had = (await as('outsider', 'select path, body from pagewright.page_texts where publication_id = $1 limit 1', [id])).rows[0];
+    const upsert = 'insert into pagewright.page_texts (publication_id, path, body, headings) values ($1, $2, $3, $4) on conflict (publication_id, path) do update set publication_id = excluded.publication_id, path = excluded.path, body = excluded.body, headings = excluded.headings';
+    await as('outsider', upsert, [id, had.path, 'Read again', '[]']);
+    eq((await as('outsider', 'select body from pagewright.page_texts where publication_id = $1 and path = $2', [id, had.path])).rows[0].body, 'Read again', 'upsert replaces');
+    await as('outsider', upsert, [id, had.path, had.body, '[]']);
     // Unlisted and private.
     await root_('alter table pagewright.publications disable trigger publications_visibility_plan');
     await root_("update pagewright.publications set visibility = 'unlisted' where id = $1", [id]);
