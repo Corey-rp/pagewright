@@ -11,7 +11,7 @@
 // Link pages (social posts, js/embeds.js) are { type: 'embed', embed: { provider, id, url, kind }, label }
 // with no blobs; makeCover() draws a card for them.
 import { openPdf, renderPage } from './pdf.js';
-import { readPage, pageHeadings } from './pdftext.js';
+import { readPage, pageHeadings, splitRunTogether } from './pdftext.js';
 import { PROVIDERS, providerName } from './embeds.js';
 
 export const MAX_EDGE = 2000;
@@ -185,6 +185,7 @@ async function processPdf(file, onStep, maxBytes) {
   } finally {
     task.destroy();
   }
+  splitRunTogether(pages.map((p) => p.pdf.text)).forEach((t, i) => { pages[i].pdf.text = t; });
   return pages;
 }
 

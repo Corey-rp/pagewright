@@ -19,27 +19,60 @@ const clean = (s) => String(s || '')
 const closeUp = (s) => (/^\s*\S(\s+\S){3,}\s*$/u.test(s) && /\p{L}\s+\p{L}\s+\p{L}/u.test(s)
   ? s.trim().split(/\s{2,}/).map((w) => w.replace(/\s/g, '')).join(' ') : s);
 
+// The same for a line made of several runs: "W I N T E R", " ", "2 0 2 7". Each run is a word or
+// more, and the runs of blanks between them are the real spaces.
+const joinRuns = (runs) => {
+  const spaced = runs.some((r) => /^\S(\s\S){3,}$/u.test(r) && /\p{L}\s\p{L}/u.test(r));
+  // Tight pairs can stay together inside a spaced word: "OYS T E R".
+  const loose = (r) => { const t = r.split(/\s/); return t.length > 1 && t.every((x) => x.length && x.length < 4) && t.filter((x) => x.length === 1).length > t.length / 2; };
+  return runs.map((r) => (spaced && loose(r) ? r.replace(/\s/g, '') : r)).join('');
+};
+
+// A large first letter is stored apart from the sentence it starts ("A" ... "t dead low tide").
+// Find the line that begins right beside its top and give it back.
+function dropCaps(lines) {
+  const words = new Set(lines.flatMap((l) => l.text.toLowerCase().match(/\p{L}{2,}/gu) || []));
+  return lines.filter((cap) => {
+    const letter = cap.text.trim();
+    if (!/^\p{Lu}$/u.test(letter)) return true;
+    const beside = lines.filter((l) => l !== cap && cap.size > l.size * 1.8 && /^\s*\p{L}/u.test(l.text)
+      && l.x >= cap.end - cap.size * 0.1 && l.x <= cap.end + cap.size * 0.6
+      && l.y >= cap.y - l.size * 0.5 && l.y <= cap.y + cap.size);
+    if (!beside.length) return true;
+    const first = beside.reduce((a, b) => (b.y > a.y ? b : a));
+    const rest = first.text.trim();
+    const next = rest.match(/^\p{L}+/u)[0].toLowerCase();
+    // "A" and "I" can be words themselves: "A tide", "I went".
+    const alone = (letter === 'A' && next.length > 1 && words.has(next) && lines.some((l) => l !== first && new RegExp(`(^|[^\\p{L}])${next}($|[^\\p{L}])`, 'iu').test(l.text)))
+      || (letter === 'I' && /^([aehjkpquwxyz]|l(?!l))/.test(next));
+    first.text = `${letter}${alone ? ' ' : ''}${rest}`;
+    return false;
+  });
+}
+
 /** The text of a page as paragraphs separated by blank lines, or '' (a scan has none). */
 export async function pageText(page) {
   const { items } = await page.getTextContent();
   // Runs of text become lines; lines become paragraphs where the gap or the type size changes.
-  const lines = [];
+  let lines = [];
   let line = null;
   for (const it of items) {
     if (typeof it.str !== 'string') continue;
     const size = Math.hypot(it.transform[2], it.transform[3]) || it.height || 10;
     if (it.str) {
-      if (!line) { line = { text: '', y: it.transform[5], x: it.transform[4], size }; }
-      line.text += it.str;
-      if (it.str.trim()) line.size = Math.max(line.size, size);
+      if (!line) { line = { runs: [], y: it.transform[5], x: it.transform[4], end: it.transform[4], size }; }
+      line.runs.push(clean(it.str));
+      if (it.str.trim()) { line.size = Math.max(line.size, size); line.end = Math.max(line.end, it.transform[4] + (it.width || 0)); }
     }
     if (it.hasEOL && line) { lines.push(line); line = null; }
   }
   if (line) lines.push(line);
+  lines.forEach((l) => { l.text = closeUp(joinRuns(l.runs)); });
+  lines = dropCaps(lines);
   let out = '';
   let prev = null;
   for (const l of lines) {
-    const text = closeUp(clean(l.text)).replace(/\s+/g, ' ').trim();
+    const text = l.text.replace(/\s+/g, ' ').trim();
     if (!text) continue;
     if (prev) {
       const gap = prev.y - l.y;
@@ -54,6 +87,32 @@ export async function pageText(page) {
     prev = l;
   }
   return clean(out.slice(0, TEXT_MAX)).trim();
+}
+
+/**
+ * Some PDFs do not say where the words of a spaced title end, so it arrives as
+ * "THETIDEWATERALMANAC". Splits those where the book itself uses every one of the words.
+ * Takes and returns the texts of the pages of one PDF.
+ */
+export function splitRunTogether(texts) {
+  const long = /(?<!\p{L})\p{Lu}{14,}(?!\p{L})/gu;
+  if (!texts.some((t) => t && t.search(long) >= 0)) return texts;
+  const words = new Set();
+  for (const t of texts) for (const w of (t || '').match(/\p{L}+/gu) || []) if (w.length > 1 && w.length < 14) words.add(w.toUpperCase());
+  const done = new Map();
+  const split = (s) => {
+    const best = [[]]; // best[i]: the fewest words that make up the first i letters
+    for (let i = 1; i <= s.length; i++) {
+      for (let k = Math.max(0, i - 13); k < i - 1; k++) {
+        if (best[k] && words.has(s.slice(k, i)) && (!best[i] || best[k].length + 1 < best[i].length)) best[i] = [...best[k], s.slice(k, i)];
+      }
+    }
+    return best[s.length]?.length > 2 ? best[s.length].join(' ') : s;
+  };
+  return texts.map((t) => (t || '').replace(long, (s) => {
+    if (!done.has(s)) done.set(s, split(s));
+    return done.get(s);
+  }).slice(0, TEXT_MAX));
 }
 
 /**

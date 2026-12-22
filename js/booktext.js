@@ -3,7 +3,7 @@
 // published); the bundled samples are PDFs, so theirs is read from the open file.
 import { esc, $, $$ } from './ui.js';
 import { getPageTexts } from './data.js';
-import { pageText } from './pdftext.js';
+import { pageText, splitRunTogether } from './pdftext.js';
 
 const MAX_RESULTS = 200;
 const AROUND = 60; // characters shown on each side of a match
@@ -73,7 +73,7 @@ export class BookText {
       }
       const out = [];
       for (let i = 1; i <= r.n && !r.destroyed; i++) out.push(await pageText(await r.pdf.getPage(i)).catch(() => ''));
-      return out;
+      return splitRunTogether(out);
     })().catch((err) => { this.loading = null; throw err; });
     return this.loading;
   }

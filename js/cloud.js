@@ -4,7 +4,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET, SERVER_MAX_FILE_MB } from './config.js';
 import { extFor, makeCover } from './media.js';
 import { openPdf } from './pdf.js';
-import { readPage, pageHeadings, placeLinks } from './pdftext.js';
+import { readPage, pageHeadings, placeLinks, splitRunTogether } from './pdftext.js';
 import { toast } from './ui.js';
 
 let client = null;
@@ -790,6 +790,8 @@ export async function importFromPdf(pub, onProgress) {
         onProgress?.(read.size, total);
       }
     } finally { task.destroy(); }
+    const mine = rows.filter((x) => x.original_path === path && read.has(x.id)).map((x) => read.get(x.id));
+    splitRunTogether(mine.map((x) => x.text)).forEach((t, i) => { mine[i].text = t; });
   }
   await savePageTexts(pub.id, rows.map((r) => ({ path: r.path, text: read.get(r.id)?.text, headings: read.get(r.id)?.headings })));
   const got = [...read.values()];
