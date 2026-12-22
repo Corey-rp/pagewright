@@ -189,7 +189,7 @@ const MENUS = {
       ['play', 'GIF maker', 'Animated GIFs of your pages for posts', '#/help/gif'],
       ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
       ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
-      ['lock', 'Privacy', 'Public, unlisted or private', '#/help/visibility'],
+      ['lock', 'Privacy', 'Public, unlisted, password or private', '#/help/visibility'],
       ['tag', 'Digital sales', 'Sell with a free preview, paid by Stripe', '#/help/sell'],
     ] }, { title: 'Works with', items: [
       ['code', 'WordPress', 'Embed in a post or page', '#/help/embed-wordpress'],

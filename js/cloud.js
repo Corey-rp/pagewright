@@ -250,15 +250,31 @@ export const canSetVisibility = () => visReady;
 // links that last a few hours (long enough to read a book or watch its videos).
 const PRIVATE_BUCKET = 'pagewright-private';
 const SIGN_SECONDS = 6 * 3600;
-const bucketFor = (visibility) => (visibility === 'private' ? PRIVATE_BUCKET : SUPABASE_BUCKET);
-// Private books and books for sale keep their files in the locked bucket.
-const isLocked = (pub) => pub.visibility === 'private' || pub.price != null;
+const lockedVisibility = (v) => v === 'private' || v === 'password';
+const bucketFor = (visibility) => (lockedVisibility(visibility) ? PRIVATE_BUCKET : SUPABASE_BUCKET);
+// Private books, books with a password and books for sale keep their files in the locked bucket.
+const isLocked = (pub) => lockedVisibility(pub.visibility) || pub.price != null;
 const bucketOf = (pub) => (isLocked(pub) ? PRIVATE_BUCKET : SUPABASE_BUCKET);
 
-/** Map of path -> signed URL in the private bucket (only the owner can sign). */
-async function signPaths(paths) {
+/**
+ * Map of path -> signed URL in the private bucket, for the files the caller may open. `pubId` names
+ * the book when this browser may hold its key (see 0020); supabase-js cannot add headers per call.
+ */
+async function signPaths(paths, pubId = '') {
   const list = [...new Set(paths.filter(Boolean))];
   if (!list.length) return new Map();
+  const key = bookKey(pubId);
+  if (key) {
+    const { data: { session: s } } = await client.auth.getSession();
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${PRIVATE_BUCKET}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${s?.access_token || SUPABASE_ANON_KEY}`, 'x-pw-pub': pubId, 'x-pw-key': key },
+      body: JSON.stringify({ expiresIn: SIGN_SECONDS, paths: list }),
+    });
+    if (!res.ok) throw new Error(`The files could not be opened (${res.status}).`);
+    const out = await res.json();
+    return new Map(out.filter((d) => d.signedURL && !d.error).map((d) => [d.path, `${SUPABASE_URL}/storage/v1${d.signedURL}`]));
+  }
   const { data, error } = await client.storage.from(PRIVATE_BUCKET).createSignedUrls(list, SIGN_SECONDS);
   if (error) throw error;
   return new Map((data || []).filter((d) => d.signedUrl && !d.error).map((d) => [d.path, d.signedUrl]));
@@ -267,10 +283,12 @@ async function signPaths(paths) {
 /** Fills cover and download links of private publications with signed links. */
 async function withPrivateUrls(pubs) {
   // Covers of books for sale are signed for everyone; files the visitor may not open are left out.
-  const priv = pubs.filter((p) => (p.visibility === 'private' && session) || p.price != null);
+  // Lists only hold locked books of the caller's own or their team; a reader's key opens one book.
+  const only = pubs.length === 1 ? pubs[0].id : '';
+  const priv = pubs.filter((p) => (lockedVisibility(p.visibility) && (session || only)) || p.price != null);
   if (!priv.length) return pubs;
   try {
-    const urls = await signPaths(priv.flatMap((p) => [p.coverPath, p.price == null || p.purchased || p.owner === session?.user.id ? p.originalPath : '']));
+    const urls = await signPaths(priv.flatMap((p) => [p.coverPath, p.price == null || p.purchased || p.owner === session?.user.id ? p.originalPath : '']), only);
     priv.forEach((p) => {
       p.coverUrl = urls.get(p.coverPath) || '';
       const orig = urls.get(p.originalPath);
@@ -282,8 +300,57 @@ async function withPrivateUrls(pubs) {
   return pubs;
 }
 
-/** Unlisted publications are only readable when the request names them (see 0006). */
-const forPub = (query, id) => (isCloudId(id) ? query.setHeader('x-pw-pub', id) : query);
+// ---- password-protected books (0020_book_passwords.sql)
+// Unlocking a book gives this browser its key, kept here until the publisher changes the password.
+const KEYS_KEY = 'pw:keys';
+const memoryKeys = {}; // when storage is blocked, a key lasts until the page is reloaded
+const readKeys = () => { try { return JSON.parse(localStorage.getItem(KEYS_KEY)) || {}; } catch { return {}; } };
+const bookKey = (id) => { const k = id && (memoryKeys[id] || readKeys()[id]); return /^[0-9a-f]{64}$/.test(k || '') ? k : ''; };
+function keepKey(id, key) {
+  if (key) memoryKeys[id] = key; else delete memoryKeys[id];
+  const all = readKeys();
+  if (key) all[id] = key; else delete all[id];
+  try { if (Object.keys(all).length) localStorage.setItem(KEYS_KEY, JSON.stringify(all)); else localStorage.removeItem(KEYS_KEY); } catch { /* storage blocked */ }
+}
+const LOCK_SETUP = 'Password-protected publications need the 0020_book_passwords.sql database update. See SETUP-SUPABASE.md.';
+let locksReady = null; // whether 0020 has run, once asked
+/** Whether this database supports password-protected books. Asked once. */
+export async function canPassword() {
+  await init();
+  if (locksReady === null && visReady) await lockedBook('00000000-0000-0000-0000-000000000000').catch(() => {});
+  return locksReady === true;
+}
+/** { title, publisher } when `id` is a book waiting for its password, else null. */
+export async function lockedBook(id) {
+  await init();
+  if (!isCloudId(id) || locksReady === false) return null;
+  const { data, error } = await client.rpc('locked_book', { pub_id: id });
+  if (teamRpcMissing(error)) { locksReady = false; return null; }
+  if (error) throw error;
+  locksReady = true;
+  return data || null;
+}
+/** Tries a password. Resolves to { ok } or { ok: false, wait } (minutes to wait, or null). */
+export async function unlockBook(id, password) {
+  await init();
+  const { data, error } = await client.rpc('unlock_book', { pub_id: id, password });
+  if (error) throw error;
+  if (data?.ok) keepKey(id, data.key);
+  return { ok: !!data?.ok, wait: data?.wait ?? null };
+}
+async function setBookPassword(id, password) {
+  const { error } = await client.rpc('set_book_password', { pub_id: id, new_password: password });
+  if (teamRpcMissing(error)) throw new Error(LOCK_SETUP);
+  if (error) throw new Error(error.message);
+  keepKey(id, ''); // the publisher opens it by being signed in
+}
+
+/** Unlisted books only open when the request names them (0006), books with a password when it also has their key (0020). */
+const forPub = (query, id) => {
+  if (!isCloudId(id)) return query;
+  const named = query.setHeader('x-pw-pub', id);
+  return bookKey(id) ? named.setHeader('x-pw-key', bookKey(id)) : named;
+};
 
 function normalize(row) {
   const prof = row.profiles || {};
@@ -321,9 +388,9 @@ function normalize(row) {
     currency: row.currency || 'usd',
     previewPages: row.preview_pages ?? 3,
     purchased: false,
-    coverUrl: row.visibility === 'private' || row.price_cents != null ? '' : publicUrl(row.cover_path),
+    coverUrl: lockedVisibility(row.visibility) || row.price_cents != null ? '' : publicUrl(row.cover_path),
     fileName,
-    downloadUrl: row.original_path && row.visibility !== 'private' && row.price_cents == null ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
+    downloadUrl: row.original_path && !lockedVisibility(row.visibility) && row.price_cents == null ? `${publicUrl(row.original_path)}?download=${encodeURIComponent(fileName)}` : '',
   };
 }
 
@@ -381,7 +448,7 @@ export async function getPub(id) {
   await init();
   const { data, error } = await pubQuery((cols) => forPub(client.from('publications').select(cols).eq('id', id), id).maybeSingle());
   if (error) throw error;
-  if (!data) return null;
+  if (!data) { if (bookKey(id)) keepKey(id, ''); return null; } // the password was changed
   const pub = normalize(data);
   if (pub.price != null) {
     const mine = session?.user.id === pub.owner;
@@ -424,7 +491,7 @@ export async function getPages(pub) {
   // Private books and books for sale: every file is signed in one request.
   let url = publicUrl;
   if (isLocked(pub)) {
-    const urls = await signPaths(data.flatMap((p) => [p.path, p.thumb_path, p.poster_path, p.original_path]));
+    const urls = await signPaths(data.flatMap((p) => [p.path, p.thumb_path, p.poster_path, p.original_path]), pub.id);
     url = (path) => (path ? urls.get(path) || '' : '');
   }
   const out = data.map((p) => {
@@ -461,13 +528,13 @@ export async function updatePub(id, fields) {
 }
 
 /**
- * Makes a publication public, unlisted or private, then moves its files to the matching bucket
+ * Makes a publication public, unlisted, password-protected (with `password`) or private, then moves its files to the matching bucket
  * (private files live in the locked bucket). Safe to call again if a move was interrupted:
  * it only moves what is still in the wrong bucket.
  */
-export async function setVisibility(pub, visibility) {
+export async function setVisibility(pub, visibility, password = '') {
   await init();
-  if (!['public', 'unlisted', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
+  if (!['public', 'unlisted', 'password', 'private'].includes(visibility)) throw new Error('Unknown visibility.');
   if (!(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can change who can see this.');
   if (!visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update. See SETUP-SUPABASE.md.');
   if (pub.price != null && visibility !== 'public') throw new Error('Publications for sale must be public. Make it free first under Dashboard, Sales.');
@@ -475,10 +542,19 @@ export async function setVisibility(pub, visibility) {
   const plan = pub.teamId ? 'team' : (await getMyProfile())?.plan;
   if (visibility === 'unlisted' && !['starter', 'pro', 'team'].includes(plan)) throw new Error('Unlisted publications come with the Starter plan.');
   if (visibility === 'private' && !['pro', 'team'].includes(plan)) throw new Error('Private publications come with the Pro plan.');
+  if (visibility === 'password') {
+    if (password) await setBookPassword(pub.id, password);
+    else if (pub.visibility !== 'password') throw new Error('Choose a password first.');
+    if (pub.visibility === 'password') { await moveFiles(pub.owner, pub.id, true); return pub; } // only the password changed
+  }
   // Files move first, the row changes after. A book is never marked private while its files
   // are still public, and if the move stops halfway the row keeps its old value, so choosing
   // the same option again (even after a reload) finishes the move.
-  await moveFiles(pub.owner, pub.id, visibility === 'private');
+  try { await moveFiles(pub.owner, pub.id, lockedVisibility(visibility)); } catch (err) {
+    // A locked book must not stay half open: lock what was already moved out.
+    if (isLocked(pub)) await moveFiles(pub.owner, pub.id, true).catch((e) => console.warn('Could not move files back', e));
+    throw err;
+  }
   const { data, error } = await pubQuery((cols) => client.from('publications').update({ visibility }).eq('id', pub.id).select(cols).single());
   if (error) {
     // Put the files back where the unchanged row expects them.
@@ -646,6 +722,7 @@ export async function recordReading(body) {
     headers: {
       apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json', 'Content-Profile': SUPABASE_SCHEMA,
+      ...(bookKey(body.pub_id) ? { 'x-pw-pub': body.pub_id, 'x-pw-key': bookKey(body.pub_id) } : {}),
     },
     body: JSON.stringify(body),
   }).catch(() => null);
@@ -823,7 +900,7 @@ export async function addView(id) {
   const key = `pw:viewed:${id}`;
   try { if (sessionStorage.getItem(key)) return null; sessionStorage.setItem(key, '1'); } catch { /* storage blocked */ }
   await init();
-  const { data, error } = await client.rpc('increment_views', { pub_id: id });
+  const { data, error } = await forPub(client.rpc('increment_views', { pub_id: id }), id);
   if (error) { console.warn('increment_views failed', error); return null; }
   return data;
 }
@@ -1061,8 +1138,9 @@ export async function publish(meta, pages, cover, original, onProgress) {
   const id = crypto.randomUUID();
   const folder = `${uid}/${id}`;
   const pad = (i) => String(i + 1).padStart(4, '0');
-  const visibility = ['unlisted', 'private'].includes(meta.visibility) ? meta.visibility : 'public';
+  const visibility = ['unlisted', 'password', 'private'].includes(meta.visibility) ? meta.visibility : 'public';
   if (visibility !== 'public' && !visReady) throw new Error('Unlisted and private publications need the 0006_visibility.sql database update.');
+  if (visibility === 'password' && !(await canPassword())) throw new Error(LOCK_SETUP);
   const bucketName = bucketFor(visibility);
 
   // Plan every object up front so the overall bar can be weighted by bytes.
@@ -1113,6 +1191,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
       throw insErr;
     }
     created = true;
+    if (visibility === 'password') await setBookPassword(id, meta.password);
 
     // Upload up to three objects at a time.
     let next = 0;

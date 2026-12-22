@@ -143,11 +143,19 @@ export const canDownload = (pub, user = null) => canDownloadBook(pub, user) || c
 
 export const { triggerDownload, getPdfSource, getThumbs } = store;
 
-/** Who can see a cloud publication: 'public', 'unlisted' or 'private' (0006_visibility.sql). */
-export async function setVisibility(pub, visibility) {
-  return (await cloud()).setVisibility(pub, visibility);
+/** Who can see a cloud publication: 'public', 'unlisted', 'password' (0020) or 'private' (0006). */
+export async function setVisibility(pub, visibility, password = '') {
+  return (await cloud()).setVisibility(pub, visibility, password);
 }
-/** Unlisted needs Starter or above; private needs Pro or Team (see 0007_plans.sql). */
+/** Whether books can have a password (0020_book_passwords.sql has run). */
+export async function canPassword() { return cloudMode && (await cloud()).canPassword(); }
+/** { title, publisher } when the book behind a link is waiting for its password, else null. Never throws. */
+export async function lockedBook(id) {
+  if (!cloudMode) return null;
+  try { return await (await cloud()).lockedBook(id); } catch (err) { console.warn(err); return null; }
+}
+export async function unlockBook(id, password) { return (await cloud()).unlockBook(id, password); }
+/** Unlisted needs Starter or above; a password or private needs Pro or Team (see 0007_plans.sql). */
 export const canUseVisibility = (user, visibility) => visibility === 'public'
   || (visibility === 'unlisted' ? ['starter', 'pro', 'team'] : ['pro', 'team']).includes(user?.profile?.plan);
 

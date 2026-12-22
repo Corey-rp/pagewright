@@ -272,6 +272,14 @@ Run `supabase/migrations/0019_page_text.sql` in the SQL Editor, after 0018. It i
 
 Until it has run, publishing works as before (links in PDFs are still added on Starter and above, because they use 0010) and the reader shows no Search, Contents or Read as text for uploaded books. For books published earlier, open Edit pages and choose **Bring in**: it reads the kept original PDF again.
 
+## Password-protected publications (0020)
+
+Run `supabase/migrations/0020_book_passwords.sql` in the SQL Editor, after 0019. It is safe to run again. If you ever run 0006, 0007 or 0017 again, run 0020 again afterwards. Outside the `pagewright` schema it only makes sure the `pgcrypto` extension is on (Supabase projects have it) and adds one storage policy, `pagewright_password_select`, for the `pagewright-private` bucket.
+
+It adds a fourth visibility, **Password** (Pro and Team). Passwords are stored scrambled (bcrypt) where the API cannot read them. The right password gives the reader's browser that book's key, and the database and file storage only open the book, its pages, text, comments and files for that key. A new password makes a new key, so everyone unlocks again. Signed file links already handed out last up to 6 hours. Wrong tries are limited to 10 per visitor in 15 minutes and 500 per book in an hour.
+
+Until it has run, the Password choice is not shown and everything else works as before.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.

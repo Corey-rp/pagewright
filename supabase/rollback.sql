@@ -23,6 +23,8 @@ drop policy if exists "pagewright_private_owner_select" on storage.objects;
 drop policy if exists "pagewright_private_owner_insert" on storage.objects;
 drop policy if exists "pagewright_private_owner_update" on storage.objects;
 drop policy if exists "pagewright_private_owner_delete" on storage.objects;
+-- From 0020_book_passwords.sql.
+drop policy if exists "pagewright_password_select" on storage.objects;
 
 -- From 0017_teams.sql (a team's files). The functions they call go with the schema below.
 drop policy if exists "pagewright_team_private_select" on storage.objects;

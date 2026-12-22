@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canUseVisibility,
+  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canPassword, lockedBook, unlockBook, canUseVisibility,
   canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
@@ -26,24 +26,51 @@ import { NETWORKS, normalizeSocial, cleanSocials, socialLinksHtml } from './soci
 
 const pubMeta = (p) => [p.publisher, p.kind === 'video' ? 'Video' : (p.pages ? `${p.pages} page${p.pages === 1 ? '' : 's'}` : '')].filter(Boolean).join(', ');
 
-const VIS_LABEL = { unlisted: 'Unlisted', private: 'Private' };
+const VIS_LABEL = { unlisted: 'Unlisted', password: 'Password', private: 'Private' };
 const VIS_CHOICES = [
   ['public', 'Public', 'On the shelf, in search and on your profile.'],
   ['unlisted', 'Unlisted', 'Not listed anywhere. Anyone with the link or an embed can read it, including links already shared.'],
+  ['password', 'Password', 'Not listed anywhere. People need the link and a password you choose. No account needed.'],
   ['private', 'Private', 'Only you can see it, signed in. Share links and embeds stop working. Copies people already saved cannot be recalled.'],
 ];
 
-/** Public / Unlisted / Private radios. Unlisted needs Starter, private needs Pro. */
+export const BOOK_PASS_MIN = 8; // as in 0020_book_passwords.sql
+let passOn = false; // whether 0020 has run; asked before a form with these choices is drawn
+let passN = 0;
+// The password field shows only while Password is chosen.
+document.addEventListener('change', (e) => {
+  if (!e.target.matches?.('.vis-choice input[name="visibility"]')) return;
+  const box = $('.vis-pass', e.target.closest('.vis-choice'));
+  if (box) box.hidden = e.target.value !== 'password';
+});
+/** The problem with the password typed in a visibility form, or ''. An existing one may stay (empty field). */
+const passProblem = (fd, current) => {
+  if (fd.get('visibility') !== 'password') return '';
+  const pass = String(fd.get('bookPassword') || '').trim();
+  if (!pass) return current === 'password' ? '' : 'Choose a password for readers.';
+  if ([...pass].length < BOOK_PASS_MIN) return `The password for readers needs at least ${BOOK_PASS_MIN} characters.`;
+  return new TextEncoder().encode(pass).length > 72 ? 'The password for readers is too long.' : '';
+};
+
+/** Public / Unlisted / Password / Private radios. Unlisted needs Starter, the other two need Pro. */
 function visibilityField(current, user) {
-  const needs = (v) => (v === 'unlisted' && !canUseVisibility(user, 'unlisted') ? 'Starter'
-    : v === 'private' && !canUseVisibility(user, 'private') ? 'Pro' : '');
-  const anyLocked = VIS_CHOICES.some(([v]) => needs(v));
+  const passId = `vis-pass-${++passN}`;
+  // A book that has a password keeps it on any plan, and it can still be changed.
+  const needs = (v) => (v === 'password' && current === 'password' ? '' : v === 'unlisted' && !canUseVisibility(user, 'unlisted') ? 'Starter'
+    : ['private', 'password'].includes(v) && !canUseVisibility(user, v) ? 'Pro' : '');
+  const choices = VIS_CHOICES.filter(([v]) => v !== 'password' || passOn || current === 'password');
+  const anyLocked = choices.some(([v]) => needs(v));
   return `<fieldset class="field vis-choice"><legend>Who can see it</legend>
-    ${VIS_CHOICES.map(([v, label, help]) => {
+    ${choices.map(([v, label, help]) => {
       const tag = needs(v);
-      return `<label class="radio${tag ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${tag ? 'disabled' : ''}><span>${label}${tag ? ` <span class="tag-pro">${tag}</span>` : ''}<small>${help}</small></span></label>`;
+      return `<label class="radio${tag ? ' is-locked' : ''}"><input type="radio" name="visibility" value="${v}" ${v === (current || 'public') ? 'checked' : ''} ${tag ? 'disabled' : ''}><span>${label}${tag ? ` <span class="tag-pro">${tag}</span>` : ''}<small>${help}</small></span></label>${v === 'password' && !tag ? `
+      <div class="vis-pass" ${current === 'password' ? '' : 'hidden'}>
+        <label for="${passId}">${current === 'password' ? 'New password' : 'Password for readers'}</label>
+        <input id="${passId}" name="bookPassword" type="text" maxlength="72" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="${passId}-h">
+        <span class="hint" id="${passId}-h">${current === 'password' ? 'Leave this empty to keep the current password. A new one locks out everyone who has the old one.' : `At least ${BOOK_PASS_MIN} characters. Keep a note of it and send it to your readers yourself: we store it scrambled and cannot show it again.`}</span>
+      </div>` : ''}`;
     }).join('')}
-    ${anyLocked ? '<p class="meta vis-choice__note">Unlisted publications come with Starter, private ones with Pro. <a class="text-link" href="#/pricing">Compare plans</a>.</p>' : ''}
+    ${anyLocked ? `<p class="meta vis-choice__note">Unlisted publications come with Starter, ${passOn ? 'password-protected and private' : 'private'} ones with Pro. <a class="text-link" href="#/pricing">Compare plans</a>.</p>` : ''}
   </fieldset>`;
 }
 
@@ -221,7 +248,7 @@ const PRICING_FAQ = [
   ['How do I pay?', 'Every paid plan is paid by card through Stripe, monthly or yearly. Team costs $79 a month and includes 5 members; each extra member is $15 a month, up to 25 members. Need more than 25? Contact us.'],
   ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between plans, pick the other plan there and the unused time on the old one is credited to you. A Team can add or remove members from the Plan page: extra members are charged pro rata for the rest of the period, and removed ones are credited.'],
   ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
-  ['What is the difference between unlisted and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
+  ['What is the difference between unlisted, password and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. With a password, readers need the link and the password you chose, and no account. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
   ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books and large files you already have stay as they are, but new ones must fit the new plan.'],
 ];
 
@@ -630,6 +657,7 @@ export async function upload(main) {
   const limitMb = Math.round(maxFileBytes / 1024 / 1024);
   // Teams the user may add books to (editors and owners of an active team). Empty before 0017.
   const publishTeams = cloudMode ? (await teamRoles()).filter((r) => r.active && ['owner', 'editor'].includes(r.role)) : [];
+  passOn = await canPassword().catch(() => false);
   const scopedTeam = publishTeams.find((r) => `team:${r.team_id}` === savedScope());
 
   main.innerHTML = `
@@ -718,6 +746,8 @@ export async function upload(main) {
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     if (!title) { showError('Give the publication a title.'); titleEl.focus(); return; }
+    const passBad = passProblem(data, '');
+    if (passBad) { showError(passBad); $('[name="bookPassword"]', form)?.focus(); return; }
     const kind = pages.length === 1 && pages[0].type === 'video' && data.get('kind') === 'video' ? 'video' : 'book';
 
     // The original file is offered for download when the publication is one PDF or one video.
@@ -754,6 +784,7 @@ export async function upload(main) {
         allowDownload: data.get('allowDownload') === 'on',
         allowShare: data.get('allowShare') === 'on',
         visibility: String(data.get('visibility') || 'public'),
+        password: String(data.get('bookPassword') || '').trim(),
         teamId: String(data.get('team') || '') || null,
       }, pages, cover, original, ({ index, loaded, total, overall }) => {
         const pct = Math.round(overall * 100);
@@ -890,7 +921,10 @@ export async function editPages(main, id) {
 export async function doc(main, id, paid = false) {
   main.innerHTML = skel.docPage();
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
-  if (!p) return notFound(main);
+  if (!p) {
+    const waiting = await lockedBook(id);
+    return waiting ? unlockScreen(main, id, waiting, () => doc(main, id, paid)) : notFound(main);
+  }
   if (!main.isConnected) return null; // the reader moved on while this loaded
   setTitle(p.title, p.description);
   const user = p.source === 'cloud' ? await getUser() : null;
@@ -943,7 +977,8 @@ export async function doc(main, id, paid = false) {
         : p.source === 'sample' ? '<p class="doc__note">View counts are counted on this device only.</p>'
         : p.status === 'draft' ? '<p class="doc__note">This is an unfinished draft (an upload that did not complete). Only you can see it. Delete it and publish again.</p>'
         : p.visibility === 'private' ? `<p class="doc__note">Private: ${p.teamId ? 'only the team can see this publication' : 'only you can see this publication'}. Change it in your Dashboard, under Publications.</p>`
-        : p.visibility === 'unlisted' ? `<p class="doc__note">Unlisted: it is not on the shelf or ${isOwner ? 'your' : 'the publisher\'s'} profile, but anyone with the link can read it.</p>` : ''}
+        : p.visibility === 'unlisted' ? `<p class="doc__note">Unlisted: it is not on the shelf or ${isOwner ? 'your' : 'the publisher\'s'} profile, but anyone with the link can read it.</p>`
+        : p.visibility === 'password' ? `<p class="doc__note">${canManage ? 'Password-protected: readers need the link and the password you chose. Change it in your Dashboard, under Publications.' : 'Password-protected: anyone you send the link to needs the password too.'}</p>` : ''}
       ${canShare ? shareMarkup(p) : ''}
       ${p.credits?.length ? `<div class="doc__credits"><p class="footer-heading">Photography in this publication</p><ul>
         ${p.credits.map((c) => `<li><a href="${esc(c.page)}" rel="noopener">${esc(c.name)}</a> on Unsplash</li>`).join('')}</ul></div>` : ''}
@@ -1140,11 +1175,73 @@ async function mountComments(slot, p, user, isOwner) {
   render();
 }
 
+// ------------------------------------------------------------------ password-protected books
+/** Asks for a book's password, then shows what was asked for (`open` draws it into `main`). */
+function unlockScreen(main, id, book, open, embed = false) {
+  if (!main.isConnected) return null;
+  setTitle(book.title);
+  main.innerHTML = `
+  <div class="unlock${embed ? ' unlock--embed' : ''}"><div class="wrap gate">
+    <p class="kicker">${icon('lock')}Password needed</p>
+    <h1>${esc(book.title)}</h1>
+    <p>${esc(book.publisher || 'The publisher')} has locked this publication. Enter the password they gave you to read it.</p>
+    <form class="form gate__form" novalidate>
+      <div class="field"><label for="book-pass">Password</label>
+        <input id="book-pass" name="pass" type="password" maxlength="72" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="book-pass-err">
+        <label class="unlock__show"><input type="checkbox" data-show><span>Show password</span></label></div>
+      <p class="form-error" id="book-pass-err" role="alert" hidden></p>
+      <div><button class="btn btn--primary" type="submit">Open</button></div>
+    </form>
+    ${embed ? '' : '<div class="gate__actions"><a class="text-link" href="#/explore">Explore other publications</a></div>'}
+  </div></div>`;
+  const form = $('form', main);
+  const input = $('#book-pass', main);
+  const err = $('.form-error', main);
+  const btn = $('button[type="submit"]', main);
+  let gone = false;
+  let inner = null;
+  const fail = (text) => { err.textContent = text; err.hidden = false; input.setAttribute('aria-invalid', 'true'); input.focus(); input.select(); };
+  $('[data-show]', main).addEventListener('change', (e) => { input.type = e.target.checked ? 'text' : 'password'; });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (btn.disabled) return;
+    if (!input.value.trim()) { fail('Enter the password.'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Opening…';
+    err.hidden = true;
+    input.removeAttribute('aria-invalid');
+    try {
+      const got = await unlockBook(id, input.value);
+      if (gone) return;
+      if (got.ok) {
+        const done = await open();
+        if (gone) { if (typeof done === 'function') done(); return; }
+        inner = done;
+        const h = $('.doc__title', main);
+        if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+        return;
+      }
+      fail(got.wait ? `Too many tries. Wait ${got.wait} ${got.wait === 1 ? 'minute' : 'minutes'}, then try again.` : 'That password did not work. Check it with the publisher.');
+    } catch (ex) {
+      console.error(ex);
+      if (gone) return;
+      fail('Could not check the password. Look at your connection and try again.');
+    }
+    btn.disabled = false;
+    btn.textContent = 'Open';
+  });
+  // After the router has moved focus to the page. An embed must not pull the page around it.
+  if (!embed) setTimeout(() => { if (!gone && input.isConnected) input.focus({ preventScroll: true }); }, 0);
+  return () => { gone = true; if (typeof inner === 'function') inner(); };
+}
+
 // ------------------------------------------------------------------ reader / embed
 export async function read(main, id, page, embed = false, pin = null) {
   main.innerHTML = skel.readerPage();
   const p = await getPub(id).catch((err) => { console.error(err); return null; });
   if (!p) {
+    const waiting = await lockedBook(id);
+    if (waiting) return unlockScreen(main, id, waiting, () => read(main, id, page, embed, pin), embed);
     if (embed) { main.innerHTML = '<p class="notice wrap">This publication is not available.</p>'; return null; }
     return notFound(main);
   }
@@ -1418,6 +1515,7 @@ export async function me(main) {
   const user = await requireUser(main, { title: 'Sign in to see your publications.', lede: 'Your publications, with edit and delete, are here once you sign in.', returnTo: '#/dashboard' });
   if (!user) return null;
   const host = dashShell(main, 'publications', user);
+  passOn = await canPassword().catch(() => false);
   const c = await cloud();
   // The Library switch: the personal library, or the books of a team the user belongs to.
   const team = await c.activeTeam();
@@ -1523,6 +1621,9 @@ export async function me(main) {
     const err = $('.form-error', form);
     const title = String(fd.get('title') || '').trim();
     if (!title) { err.textContent = 'The title cannot be empty.'; err.hidden = false; return; }
+    const pass = String(fd.get('bookPassword') || '').trim();
+    const passBad = passProblem(fd, pubs[idx].visibility);
+    if (passBad) { err.textContent = passBad; err.hidden = false; $('[name="bookPassword"]', form)?.focus(); return; }
     const btn = $('button[type="submit"]', form);
     btn.disabled = true;
     try {
@@ -1533,9 +1634,9 @@ export async function me(main) {
       const vis = fd.get('visibility');
       // Changing to or from private moves the files too. If that stops halfway, the setting
       // keeps its old value, so saving again finishes the move.
-      if (vis && vis !== pubs[idx].visibility) {
-        btn.textContent = vis === 'private' ? 'Locking files' : 'Saving';
-        pubs[idx] = await setVisibility(pubs[idx], vis);
+      if (vis && (vis !== pubs[idx].visibility || (vis === 'password' && pass))) {
+        btn.textContent = ['private', 'password'].includes(vis) ? 'Locking files' : 'Saving';
+        pubs[idx] = await setVisibility(pubs[idx], vis, pass);
       } else if (vis) {
         await (await cloud()).repairFiles(pubs[idx]);
       }

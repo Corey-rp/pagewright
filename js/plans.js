@@ -61,6 +61,8 @@ export const PLAN_FEATURES = [
     { label: 'Public publications', ...ALL },
     // 0007_plans.sql:29-33: unlisted needs Starter, Pro or Team
     { label: 'Unlisted publications', free: false, starter: true, pro: true, team: true, card: 'Unlisted publications' },
+    // 0020_book_passwords.sql: a password needs Pro or Team
+    { label: 'Password-protected publications', free: false, starter: false, pro: true, team: true, card: 'Password-protected publications' },
     // 0007_plans.sql:34-37: private needs Pro or Team
     { label: 'Private publications', free: false, starter: false, pro: true, team: true, card: 'Private publications' },
   ] },

@@ -699,7 +699,7 @@ export async function collections(main) {
   let open = null; // id of the collection whose publications are being chosen
   let draft = []; // its publication ids while choosing
 
-  const visLabel = (p) => (p.visibility && p.visibility !== 'public' ? ` <span class="badge badge--small">${p.visibility === 'private' ? 'Private' : 'Unlisted'}</span>` : '');
+  const visLabel = (p) => (p.visibility && p.visibility !== 'public' ? ` <span class="badge badge--small">${{ private: 'Private', password: 'Password' }[p.visibility] || 'Unlisted'}</span>` : '');
   const chooser = (col) => {
     const rest = pubs.filter((p) => !draft.includes(p.id));
     return `<div class="chooser">
@@ -717,7 +717,7 @@ export async function collections(main) {
       ${rest.length ? `<ul class="chooser__list">${rest.map((p) => `<li><span class="chooser__title">${esc(p.title)}${visLabel(p)}</span>
         <span class="chooser__btns"><button class="btn btn--small" type="button" data-add="${esc(p.id)}">Add</button></span></li>`).join('')}</ul>`
         : '<p class="meta">All your publications are in this collection.</p>'}
-      <p class="meta">Unlisted and private publications only show in a collection for you.</p>
+      <p class="meta">Publications that are not public only show in a collection for you.</p>
       <p class="form-error" role="alert" hidden></p>
       <div class="mine__actions"><button class="btn btn--primary btn--small" type="button" data-save-items="${esc(col.id)}">Save collection</button><button class="btn btn--small" type="button" data-close>Cancel</button></div>
     </div>`;
@@ -1044,7 +1044,7 @@ export async function sales(main) {
       ${sellable.length ? `<ul class="prices">${sellable.map((p) => `
         <li class="price-row" data-id="${esc(p.id)}">
           <div class="price-row__pub">${coverHtml(p)}<div><strong>${esc(p.title)}</strong>
-            <span class="meta">${p.pages || 0} ${p.pages === 1 ? 'page' : 'pages'}${p.visibility !== 'public' ? `, ${esc(p.visibility)}: make it public to sell` : ''}</span>
+            <span class="meta">${p.pages || 0} ${p.pages === 1 ? 'page' : 'pages'}${p.visibility !== 'public' ? `, ${p.visibility === 'password' ? 'password-protected' : esc(p.visibility)}: make it public to sell` : ''}</span>
             <span class="meta">${p.price != null ? `For sale at ${esc(formatPrice(p.price, p.currency))}` : 'Free'}</span></div></div>
           <form class="price-row__form" data-price-form>
             <label><span>Price</span><input name="price" autocomplete="off" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>

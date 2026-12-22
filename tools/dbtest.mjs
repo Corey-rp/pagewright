@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0019 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0020 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -9,18 +9,21 @@
 // cannot model: PostgREST (column-level API behaviour is exercised through plain SQL as the role, which
 // is the same privilege check), Supabase's real storage API, auth confirmation flows, pg_net/cron.
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const migDir = join(root, 'supabase', 'migrations');
-const db = new PGlite();
+const db = new PGlite({ extensions: { pgcrypto } });
 
 const STUBS = `
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin;
+
+create schema extensions; -- where Supabase keeps pgcrypto
 
 create schema auth;
 create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz default now());
@@ -592,6 +595,166 @@ async function main() {
     eq(await n(), 2, 'only the removed page lost its text');
     await as('outsider', 'delete from pagewright.publications where id = $1', [id]);
     eq(await root_('select count(*)::int as c from pagewright.page_texts').then((r) => r.rows[0].c), 0, 'gone with the book');
+  });
+
+  // ---------------------------------------------------------------- 0020: password-protected books
+  for (const [k, n] of [['lockO', 21], ['lockE', 22], ['lockV', 23]]) {
+    U[k] = { id: uuid(n), email: `${k}@x.test` };
+    await root_('insert into auth.users (id, email) values ($1, $2)', [U[k].id, U[k].email]);
+    await as(k, 'select pagewright.ensure_profile()');
+  }
+  const B = { a: uuid(500), b: uuid(501) };
+  const file = (id, n = 1) => `${U.lockO.id}/${id}/p-${n}.webp`;
+  const head = (h) => root_("select set_config('request.headers', $1, false)", [JSON.stringify(h)]);
+  const asked = (id, key, more = {}) => head({ 'x-pw-pub': id, ...(key ? { 'x-pw-key': key } : {}), ...more });
+  const unlock = async (id, pass, ip = '1.1.1.1', who = null) => {
+    await head({ 'cf-connecting-ip': ip });
+    return val(who, 'select pagewright.unlock_book($1, $2)', [id, pass]);
+  };
+  /** What a caller can open with the current headers: [book, pages, text, comments, files]. */
+  const sees = async (who, id) => [
+    await val(who, 'select count(*)::int from pagewright.publications where id = $1', [id]),
+    await val(who, 'select count(*)::int from pagewright.pages where publication_id = $1', [id]),
+    await val(who, 'select count(*)::int from pagewright.page_texts where publication_id = $1', [id]),
+    await val(who, 'select count(*)::int from pagewright.comments where publication_id = $1', [id]),
+    await val(who, "select count(*)::int from storage.objects where bucket_id = 'pagewright-private' and name like $1", [`%/${id}/%`]),
+  ];
+  const NONE = [0, 0, 0, 0, 0]; const ALL = [1, 1, 1, 1, 1];
+
+  await test('0020 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0020_book_passwords.sql'), 'utf8'));
+  });
+
+  await test('password: needs Pro or Team, and only the publisher sets it', async () => {
+    await root_("update pagewright.profiles set plan = 'pro' where id = $1", [U.lockO.id]);
+    for (const id of [B.a, B.b]) {
+      await makePub('lockO', { id, owner: U.lockO.id, title: 'Locked', visibility: 'password' });
+      await addPage('lockO', id, file(id));
+      await as('lockO', 'insert into pagewright.page_texts (publication_id, path, body) values ($1, $2, $3)', [id, file(id), 'secret words']);
+      await as('lockO', 'insert into pagewright.comments (publication_id, body) values ($1, $2)', [id, 'hello']);
+      await putObject('lockO', PRIV, file(id));
+      await head({ 'x-pw-pub': id });
+      eq(await sees(null, id), NONE, 'no password set yet: closed');
+      await head({});
+      await as('lockO', 'select pagewright.set_book_password($1, $2)', [id, `right password ${id.slice(-1)}`]);
+    }
+    for (const u of ['plain', null]) await denied(u, 'select pagewright.set_book_password($1, $2)', [B.a, 'another password'], /42501/);
+    await denied('lockO', 'select pagewright.set_book_password($1, $2)', [B.a, '  short  '], /at least 8/);
+    await denied('lockO', 'select pagewright.set_book_password($1, $2)', [B.a, 'x'.repeat(73)], /too long/);
+    const free = uuid(502);
+    await root_("update pagewright.profiles set plan = 'free' where id = $1", [U.plain.id]);
+    await denied('plain', "insert into pagewright.publications (id, owner, kind, title, page_count, status, visibility) values ($1, $2, 'book', 'x', 1, 'draft', 'password')", [free, U.plain.id], /Pro plan/);
+    await makePub('plain', { id: free, owner: U.plain.id });
+    await denied('plain', 'select pagewright.set_book_password($1, $2)', [free, 'long enough'], /Pro plan/);
+    await denied('plain', "update pagewright.publications set visibility = 'password' where id = $1", [free], /Pro plan/);
+  });
+
+  await test('password: closed without the key, whoever asks; the secrets are unreadable', async () => {
+    const wrong = 'a'.repeat(64);
+    for (const who of [null, 'plain']) {
+      for (const h of [{}, { 'x-pw-pub': B.a }, { 'x-pw-pub': B.a, 'x-pw-key': wrong }, { 'x-pw-pub': B.a, 'x-pw-key': '' }, { 'x-pw-pub': B.a, 'x-pw-key': "' or 1=1" }]) {
+        await head(h);
+        eq(await sees(who, B.a), NONE, `${who} ${JSON.stringify(h)}`);
+      }
+      await denied(who, 'select * from pagewright.book_locks', [], /permission denied/);
+      await denied(who, 'select * from pagewright.unlock_tries', [], /permission denied/);
+      await denied(who, 'insert into pagewright.book_locks (publication_id, hash, key) values ($1, $2, $2)', [B.a, wrong], /permission denied/);
+    }
+    await head({});
+    eq(await val(null, 'select pagewright.locked_book($1)', [B.a]).then((x) => Object.keys(x).sort()), ['publisher', 'title']);
+    eq(await val(null, 'select pagewright.locked_book($1)', [uuid(502)]), null, 'not for other books');
+    eq(await sees('lockO', B.a), ALL, 'the publisher needs no password');
+  });
+
+  await test('password: the right one opens that book only', async () => {
+    eq((await unlock(B.a, 'wrong password')).ok, false);
+    const got = await unlock(B.a, '  right password 0 ');
+    ok(got.ok && /^[0-9a-f]{64}$/.test(got.key), 'unlocks, spaces around it ignored');
+    for (const who of [null, 'plain']) { await asked(B.a, got.key); eq(await sees(who, B.a), ALL, `${who} open`); eq(await sees(who, B.b), NONE, 'not the other book'); }
+    await asked(B.b, got.key); eq(await sees(null, B.b), NONE, 'key of A for B'); eq(await sees(null, B.a), NONE, 'asking for B does not open A');
+    await asked(B.a, got.key);
+    await as('plain', 'insert into pagewright.comments (publication_id, body) values ($1, $2)', [B.a, 'hi']);
+    await denied('plain', 'insert into pagewright.comments (publication_id, body) values ($1, $2)', [B.b, 'hi'], /row-level security/);
+    await as('plain', 'delete from pagewright.comments where publication_id = $1 and author = $2', [B.a, U.plain.id]);
+    for (const q of ["update pagewright.publications set title = 'x' where id = $1", "update pagewright.pages set path = 'x' where publication_id = $1", 'delete from pagewright.pages where publication_id = $1']) eq((await as('plain', `${q} returning 1`, [B.a])).rows.length, 0, 'reading only');
+    eq((await as('plain', "delete from storage.objects where name like $1 returning 1", [`%/${B.a}/%`])).rows.length, 0, 'files: reading only');
+    // Never listed: neither with the key for another book, nor in a listing without one.
+    await head({}); eq(await val(null, "select count(*)::int from pagewright.publications where visibility = 'password'"), 0, 'not listed');
+    // A draft or a private book does not open with an old key.
+    for (const set of ["status = 'draft'", "visibility = 'private'"]) {
+      await root_('begin'); await root_(`update pagewright.publications set ${set} where id = $1`, [B.a]);
+      await asked(B.a, got.key); eq(await sees(null, B.a), NONE, set); await root_('rollback');
+    }
+  });
+
+  await test('password: a new one shuts out the old, and leaving "password" forgets it', async () => {
+    const old = (await unlock(B.a, 'right password 0')).key;
+    await head({}); await as('lockO', 'select pagewright.set_book_password($1, $2)', [B.a, 'brand new caf\u00e9']);
+    await asked(B.a, old); eq(await sees(null, B.a), NONE, 'old key');
+    eq((await unlock(B.a, 'right password 0')).ok, false, 'old password');
+    const now = await unlock(B.a, 'brand new cafe\u0301'); ok(now.ok, 'accents written another way');
+    await as('lockO', "update pagewright.publications set visibility = 'unlisted' where id = $1", [B.a]);
+    await asked(B.a); eq((await sees(null, B.a)).slice(0, 4), [1, 1, 1, 1], 'unlisted now'); eq((await sees(null, B.a))[4], 0, 'locked files do not open for unlisted');
+    await as('lockO', "update pagewright.publications set visibility = 'password' where id = $1", [B.a]);
+    await asked(B.a, now.key); eq(await sees(null, B.a), NONE, 'locked again, no password yet');
+    eq((await unlock(B.a, 'brand new caf\u00e9')).ok, false);
+    // After a downgrade the book stays locked, and its password can still be changed.
+    await head({}); await as('lockO', 'select pagewright.set_book_password($1, $2)', [B.a, 'right password 0']);
+    await root_("update pagewright.profiles set plan = 'free' where id = $1", [U.lockO.id]);
+    await as('lockO', 'select pagewright.set_book_password($1, $2)', [B.a, 'right password 0']);
+    await root_("update pagewright.profiles set plan = 'pro' where id = $1", [U.lockO.id]);
+    ok((await unlock(B.a, 'right password 0')).ok);
+  });
+
+  await test('password: guessing is limited per visitor, without shutting others out', async () => {
+    for (let i = 0; i < 20; i++) ok((await unlock(B.b, 'right password 1', '9.9.9.9')).ok, 'right ones are not counted');
+    let r;
+    for (let i = 0; i < 10; i++) { r = await unlock(B.b, `guess number ${i}`, '6.6.6.6'); eq([r.ok, r.wait], [false, null], `try ${i + 1}`); }
+    r = await unlock(B.b, 'right password 1', '6.6.6.6');
+    ok(!r.ok && r.wait >= 1 && r.wait <= 15 && !r.key, 'the 11th try waits, even when right');
+    ok((await unlock(B.b, 'right password 1', '7.7.7.7')).ok, 'someone else can still open it');
+    ok((await unlock(B.a, 'right password 0', '6.6.6.6')).ok, 'other books are not affected');
+    await root_("update pagewright.unlock_tries set n = 500 where publication_id = $1 and who = '*'", [B.b]);
+    r = await unlock(B.b, 'right password 1', '8.8.8.8'); ok(!r.ok && r.wait >= 1 && r.wait <= 60, 'limit for the whole book');
+    ok(!JSON.stringify((await root_('select * from pagewright.unlock_tries')).rows).includes('6.6.6.6'), 'no address is stored');
+    await head({}); await as('lockO', 'select pagewright.set_book_password($1, $2)', [B.b, 'right password 1']);
+    ok((await unlock(B.b, 'right password 1', '6.6.6.6')).ok, 'a new password starts afresh');
+  });
+
+  await test('password: one IPv6 connection counts as one visitor; views need the key', async () => {
+    let r;
+    for (let i = 0; i < 12; i++) r = await unlock(B.a, `guess number ${i}`, `2001:db8:1:${i + 1}::${i + 1}`);
+    ok(!r.ok && r.wait >= 1, 'new addresses in the same /56 do not help');
+    ok((await unlock(B.a, 'right password 0', '2001:db8:1:100::1')).ok, 'the network next door is free');
+    for (let i = 0; i < 11; i++) r = await unlock(B.a, `guess number ${i}`, '::ffff:5.5.5.5');
+    ok(!r.ok && r.wait >= 1 && !(await unlock(B.a, 'right password 0', '::ffff:5.5.5.5')).ok);
+    const open_ = await unlock(B.a, 'right password 0', '::ffff:5.5.5.6'); ok(open_.ok, 'IPv4 written as IPv6 stays apart');
+    ok((await unlock(B.a, 'right password 0', 'not an address')).ok);
+    const views = () => root_('select views::int as v from pagewright.publications where id = $1', [B.a]).then((x) => x.rows[0].v);
+    const reads = () => root_('select count(*)::int as v from pagewright.reading_sessions where publication_id = $1', [B.a]).then((x) => x.rows[0].v);
+    const v0 = await views();
+    await asked(B.a); eq(await val(null, 'select pagewright.increment_views($1)', [B.a]) ?? null, null, 'no key, no count');
+    await as(null, 'select pagewright.record_reading($1, $2, $3)', [uuid(900), B.a, [1]]);
+    eq([await views(), await reads()], [v0, 0]);
+    await asked(B.a, open_.key); await val(null, 'select pagewright.increment_views($1)', [B.a]);
+    await as(null, 'select pagewright.record_reading($1, $2, $3)', [uuid(900), B.a, [1]]);
+    eq([await views(), await reads()], [v0 + 1, 1]);
+    await root_('delete from pagewright.reading_sessions where publication_id = $1', [B.a]);
+  });
+
+  await test('password: a team editor can set it, a viewer cannot; a deleted book leaves nothing', async () => {
+    await root_("update pagewright.profiles set plan = 'team' where id = $1", [U.lockO.id]);
+    await head({});
+    await as('lockO', "select pagewright.create_team('locks', 'Locks')");
+    const team = (await root_("select id from pagewright.teams where handle = 'locks'")).rows[0].id;
+    for (const [u, role] of [['lockE', 'editor'], ['lockV', 'viewer']]) await root_('insert into pagewright.team_members (team_id, user_id, role) values ($1, $2, $3) on conflict (team_id, user_id) do update set role = excluded.role', [team, U[u].id, role]);
+    await root_('update pagewright.publications set team_id = $1 where id = $2', [team, B.b]);
+    await as('lockE', 'select pagewright.set_book_password($1, $2)', [B.b, 'from the editor']);
+    await denied('lockV', 'select pagewright.set_book_password($1, $2)', [B.b, 'from the viewer'], /42501/);
+    eq(await sees('lockV', B.b), ALL, 'members need no password');
+    ok((await unlock(B.b, 'from the editor')).ok);
+    await head({}); for (const id of [B.a, B.b]) await as('lockO', 'delete from pagewright.publications where id = $1', [id]);
+    eq((await root_('select (select count(*) from pagewright.book_locks)::int + (select count(*) from pagewright.unlock_tries)::int as c')).rows[0].c, 0);
   });
 
 }

@@ -1919,3 +1919,20 @@ html[data-motion="reduce"] :is(.help-q::details-content, .help-go .icon) { trans
 .pdf-import { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 28px 0; padding: 16px 18px; border: 1px solid var(--rule); border-radius: 2px; }
 .pdf-import p { margin: 0; max-width: 60ch; }
 @media (max-width: 760px) { .reader-text { top: calc(52px + env(safe-area-inset-top, 0px)); } }
+
+/* ---------- password-protected books (0020) ---------- */
+.vis-pass { display: grid; gap: 6px; padding: 2px 0 16px 37px; }
+.vis-pass[hidden] { display: none; }
+.vis-pass label { font-weight: 600; font-size: .9rem; }
+.unlock .kicker { display: flex; align-items: center; gap: 8px; }
+.unlock .kicker svg { width: 16px; height: 16px; flex: none; }
+.unlock h1 { overflow-wrap: anywhere; }
+.unlock__show { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; font-size: .92rem; cursor: pointer; justify-self: start; }
+.unlock__show input { width: 18px; height: 18px; accent-color: var(--red); }
+/* The reader hides the page around it, so the screen scrolls by itself there. */
+body.is-reader .unlock, body.is-embed .unlock { height: 100vh; height: 100dvh; overflow: auto; }
+.unlock--embed .gate { padding-block: 28px; }
+.unlock--embed .gate h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); margin: 8px 0 10px; }
+.unlock--embed .gate__form { margin-top: 18px; }
+@media (max-width: 560px) { .mine__cover .badge { left: 4px; top: 4px; padding: 3px 5px; font-size: .58rem; letter-spacing: .04em; } }
+.doc__title:focus { outline: none; } /* focused by script after unlocking, for screen readers */
