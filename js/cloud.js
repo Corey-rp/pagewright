@@ -1074,7 +1074,7 @@ async function clearLeftOver(pub, mine = null) {
   const paths = [...new Set([...leftOver(pub.id), ...(mine || [])])];
   if (!paths.length) return 0;
   const [rows, { data: book, error }] = await Promise.all([
-    allPageRows(pub.id, FILES.join(', ')),
+    allPageRows(pub.id, ['idx', ...FILES].join(', ')),
     client.from('publications').select('cover_path, original_path').eq('id', pub.id).single(),
   ]).catch((err) => [null, { error: err }]);
   // Without a sure answer about what is in use, nothing is deleted.
@@ -1112,14 +1112,17 @@ async function removeFiles(bucketName, paths) {
 
 const inParts = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
-/** Every page row of a book, in order. The server sends 1000 at most, so a longer book takes more requests. */
+/** Every page row of a book, in order (`cols` must hold idx). The server sends 1000 at most, so a longer book takes more requests. */
 async function allPageRows(pubId, cols = '*') {
   const rows = [];
   for (;;) {
-    const { data, count, error } = await client.from('pages').select(cols, { count: 'exact' }).eq('publication_id', pubId).order('idx').range(rows.length, rows.length + 999);
+    // From the last page on, not by position: another tab may be deleting rows meanwhile.
+    let query = client.from('pages').select(cols, { count: 'exact' }).eq('publication_id', pubId);
+    if (rows.length) query = query.gt('idx', rows[rows.length - 1].idx);
+    const { data, count, error } = await query.order('idx').limit(1000);
     if (error) throw error;
     rows.push(...data);
-    if (rows.length >= (count || 0)) return rows;
+    if (data.length >= (count || 0)) return rows;
     if (!data.length) throw new Error('These pages were changed somewhere else. Reload this page and try again.');
   }
 }
@@ -1298,7 +1301,12 @@ export async function savePages(pub, items, onProgress, swap = null) {
     await keepPageTexts(pub.id, items.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
     const oldIds = oldRows.map((r) => r.id).filter(Boolean);
     for (const part of inParts(oldIds, 100)) { // the ids are in the address, which has a largest length
-      const { error: delErr } = await client.from('pages').delete().in('id', part);
+      let delErr = null;
+      for (let i = 0; i < 3; i++) { // a short drop of the connection should not stop it halfway
+        if (i) await new Promise((done) => { setTimeout(done, 500 * i); });
+        ({ error: delErr } = await client.from('pages').delete().in('id', part));
+        if (!delErr) break;
+      }
       if (delErr) throw new Error(`The new ${swap ? 'pages were' : 'page order was'} saved, but the old pages could not be removed, so both may show. Press ${swap ? 'Replace the PDF' : 'Save pages'} again. (${delErr.message})`);
     }
     // The old rows are gone. If a later step fails, Save can be pressed again from the same editor,
