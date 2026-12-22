@@ -1936,3 +1936,4 @@ body.is-reader .unlock, body.is-embed .unlock { height: 100vh; height: 100dvh; o
 .unlock--embed .gate__form { margin-top: 18px; }
 @media (max-width: 560px) { .mine__cover .badge { left: 4px; top: 4px; padding: 3px 5px; font-size: .58rem; letter-spacing: .04em; } }
 .doc__title:focus { outline: none; } /* focused by script after unlocking, for screen readers */
+.site-header .nav-drop__panel .nav-menu b .tag-pro { display: inline-block; margin-left: 4px; padding: 2px 5px; font: 700 .62rem/1.2 var(--sans); letter-spacing: .08em; color: var(--red-dark); border-color: currentColor; vertical-align: 2px; }

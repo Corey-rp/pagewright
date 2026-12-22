@@ -175,21 +175,25 @@ if (account) {
   });
 }
 
-// Header menus. Each item: [icon, title, line, link].
+// Header menus. Each item: [icon, title, line, link, new?]. `true` last shows a New tag; take it off after a while.
 const MENUS = {
   product: {
     cols: [{ title: 'Features', wide: true, items: [
       ['book', 'Flipbooks', 'Turn a PDF or photos into pages that turn', '#/features'],
       ['expand', 'Full screen reading', 'A clean reader with zoom and scroll mode', '#/features'],
+      ['search', 'Search and read as text', 'Find a word in a PDF book, or read it plain', '#/help/pdf-text', true],
+      ['lock', 'Password books', 'Share with clients or members, no account', '#/help/book-password', true],
       ['code', 'Embed', 'Put the reader on your own website', '#/help/embed'],
       ['chart', 'Statistics', 'Readers, pages read and where they stop', '#/help/plans-stats'],
-      ['link', 'Clickable links', 'Send readers to your shop or any page', '#/help/links'],
+      ['link', 'Clickable links', 'To your shop, or kept from your PDF', '#/help/links'],
       ['play', 'Video and media', 'YouTube, Vimeo and your own video', '#/help/file-types'],
       ['image', 'Promo kit', 'Share images made from your cover', '#/help/promo-kit'],
       ['play', 'GIF maker', 'Animated GIFs of your pages for posts', '#/help/gif'],
       ['qr', 'QR codes', 'For posters, menus and anything printed', '#/help/share-link'],
       ['grid', 'Collections', 'Group publications into shelves', '#/help/collections'],
-      ['lock', 'Privacy', 'Public, unlisted, password or private', '#/help/visibility'],
+      ['user', 'Who can see it', 'Public, unlisted, password or private', '#/help/visibility'],
+      ['text', 'Your branding', 'Your logo, colours and back cover', '#/help/branding'],
+      ['accessibility', 'Accessibility settings', 'Bigger text, contrast and less motion', '#a11y', true],
       ['tag', 'Digital sales', 'Sell with a free preview, paid by Stripe', '#/help/sell'],
     ] }, { title: 'Works with', items: [
       ['code', 'WordPress', 'Embed in a post or page', '#/help/embed-wordpress'],
@@ -227,10 +231,19 @@ document.querySelectorAll('[data-menu]').forEach((panel) => {
   panel.innerHTML = `<div class="nav-menu">
     ${m.cols.map((c) => `<div class="nav-menu__col${c.wide ? ' nav-menu__col--wide' : ''}">
       <p class="nav-menu__title">${c.title}</p>
-      <div class="nav-menu__items">${c.items.map(([ic, t, line, href]) => `<a href="${href}">${icon(ic)}<span><b>${t}</b><span>${line}</span></span></a>`).join('')}</div>
+      <div class="nav-menu__items">${c.items.map(([ic, t, line, href, fresh]) => `<a ${href === '#a11y' ? 'href="#/features" data-a11y-open' : `href="${href}"`}>${icon(ic)}<span><b>${t}${fresh ? ' <span class="tag-pro">New</span>' : ''}</b><span>${line}</span></span></a>`).join('')}</div>
     </div>`).join('')}
     </div>
     <a class="nav-menu__more" href="${m.more[1]}">${m.more[0]}${icon('arrow-right')}</a>`;
+});
+
+// "Accessibility settings" opens the panel on its header button; the link is the way without one.
+document.querySelector('[data-a11y-open]')?.addEventListener('click', (e) => {
+  const btn = document.querySelector('.site-header [popovertarget="pw-a11y"]');
+  if (!btn?.offsetParent) return;
+  e.preventDefault();
+  btn.focus();
+  btn.click();
 });
 
 // Header dropdowns (Product, Use cases, Help): open on click or hover, close on Escape, outside click or navigation.

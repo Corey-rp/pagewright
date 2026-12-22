@@ -34,6 +34,7 @@ const FEATURE_GROUPS = [
       ['Real page turns', 'Pages curl and turn like paper, with an optional page sound. A single page on phones, a spread on wider screens.'],
       ['Scroll mode', 'Readers who prefer it can switch to one long column of pages.'],
       ['Search and read as text', 'Find a word anywhere in a PDF book, open its contents list, or read the words alone in large, plain type.'],
+      ['Accessibility settings', 'Bigger text, stronger contrast and less motion, from the button at the top of every page.'],
       ['Zoom and full screen', 'Pinch or use the buttons to read the small print. Sharp pages from PDFs, even zoomed in.'],
       ['Comments and pinned notes', 'Readers can comment under a publication or pin a note to a spot on a page. You can turn comments off.'],
     ],
