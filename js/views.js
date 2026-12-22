@@ -2,7 +2,7 @@
 import { esc, icon, formatDate, formatBytes, setTitle, toast, siteBase, timeAgo, $, $$ } from './ui.js';
 import {
   cloudMode, cloud, getUser, getAllPubs, getPub, getBranding, viewCount, deletePub, updatePub, publish,
-  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, savePages, setVisibility, canUseVisibility,
+  canDownload, maxFileBytesFor, CATEGORIES, isOwner, getEditablePages, importFromPdf, savePages, setVisibility, canUseVisibility,
   canEdit, canDelete, teamRoles,
 } from './data.js';
 import { createSorter } from './sorter.js';
@@ -467,14 +467,16 @@ function pagesEditorHtml(limitMb) {
             <span class="meta" data-count></span>
           </div>
           <div data-sorter></div>
+          <p class="pdf-found" role="status" hidden></p>
         </div>`;
 }
 
 /**
  * Wires the editor inside `root`. Items are new pages from media.js / links, or existing pages
  * ({ existing, type, thumbUrl, label, ... }) when editing. Returns { items, preparing, destroy }.
+ * `plan` names the plan the book follows (links in it need Starter).
  */
-function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => false, onFirstFile = () => {} } = {}) {
+function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => false, onFirstFile = () => {}, plan = () => 'free' } = {}) {
   const input = $('#file', root);
   const zone = $('.dropzone', root);
   const fileErrs = $('.file-errors', root);
@@ -502,10 +504,30 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
     const isNew = !p.existing && editing;
     return `${isNew ? '<span class="tag-new">New</span> ' : ''}${parts.join(' · ')}`;
   };
+  // What the added PDFs bring along besides their looks (js/pdftext.js).
+  const showFound = () => {
+    const el = $('.pdf-found', root);
+    const from = cloudMode ? sorter.items.filter((p) => p.pdf) : [];
+    const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+    const text = from.filter((p) => p.pdf.text).length;
+    const heads = from.reduce((s, p) => s + p.pdf.headings.length, 0);
+    const links = from.reduce((s, p) => s + p.pdf.links.length, 0);
+    const free = plan() === 'free';
+    const found = [text ? `text on ${n(text, 'page', 'pages')}` : '', heads ? `a contents list with ${n(heads, 'entry', 'entries')}` : '', links && !free ? n(links, 'link', 'links') : ''].filter(Boolean);
+    const list = found.length > 1 ? `${found.slice(0, -1).join(', ')} and ${found[found.length - 1]}` : found[0];
+    const html = [
+      list ? `Also coming along from your PDF: ${list}.` : '',
+      from.length && !text ? 'There is no text in your PDF, so it was probably scanned. Readers will not be able to search it.' : '',
+      links && free ? `Your PDF has ${n(links, 'link', 'links')}. Clickable links come with <a href="#/pricing">Starter and above</a>; you can bring them in later under Edit pages.` : '',
+    ].filter(Boolean).join(' ');
+    if (el.innerHTML !== html) el.innerHTML = html;
+    el.hidden = !html;
+  };
   const count = () => {
     const n = sorter.items.length;
     panel.hidden = !n;
     $('[data-count]', root).textContent = `${n} page${n === 1 ? '' : 's'}`;
+    showFound();
     root.dispatchEvent(new CustomEvent('pages-change', { detail: sorter.items }));
   };
   const sorter = createSorter($('[data-sorter]', root), {
@@ -585,6 +607,7 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
   return {
     get items() { return sorter.items; },
     preparing: () => preparing,
+    showFound,
     add: addFiles,
     input,
     bar: (i) => $(`.sort-item[data-i="${i}"] .page-row__bar span`, root),
@@ -662,6 +685,7 @@ export async function upload(main) {
   const ed = mountPagesEditor(main, {
     maxFileBytes,
     isBusy: () => busy,
+    plan: () => ($('#pubto', main)?.value ? 'team' : user?.profile?.plan || 'free'),
     onFirstFile: (f, fallback) => {
       if (titleEl.value) return;
       if (f) titleEl.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
@@ -671,6 +695,7 @@ export async function upload(main) {
   // A team book follows the team's plan, so the visibility choices follow the chosen target.
   $('#pubto', main)?.addEventListener('change', (e) => {
     $('[data-vis]', main).innerHTML = visibilityField('public', e.target.value ? { profile: { plan: 'team' } } : user);
+    ed.showFound();
   });
   const onPagesChange = (e) => {
     const pages = e.detail;
@@ -781,6 +806,11 @@ export async function editPages(main, id) {
       <h1>Edit pages</h1>
       <p>Reorder, remove or add pages to <a href="#/doc/${esc(p.id)}">${esc(p.title)}</a>. The first page is the cover. Nothing changes until you save.</p>
     </header>
+    ${p.source === 'cloud' && initial.some((x) => x.existing?.row.type === 'image' && x.existing.row.original_path && Number.isInteger(x.existing.row.original_page)) ? `<section class="pdf-import" aria-label="Bring in from the PDF">
+      <p><strong>Bring in from the PDF.</strong> Reads the original PDF of this publication again and adds its text, contents list and links. Links you drew yourself stay.</p>
+      <button class="btn" type="button" data-import>Bring in</button>
+      <p class="meta" role="status" data-import-note hidden></p>
+    </section>` : ''}
     <form class="upload upload--edit" novalidate>
       <div class="upload__files">${pagesEditorHtml(limitMb)}</div>
       <div class="form edit-bar">
@@ -797,7 +827,29 @@ export async function editPages(main, id) {
   const errEl = $('.form-error', main);
   const prog = $('.progress', main);
   let busy = false;
-  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy });
+  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy, plan: () => (p.teamId ? 'team' : user?.profile?.plan || 'free') });
+  $('[data-import]', main)?.addEventListener('click', async (e) => {
+    if (busy) return;
+    const btn = e.currentTarget;
+    const note = $('[data-import-note]', main);
+    const save = $('button[type="submit"]', main);
+    busy = true;
+    btn.disabled = true;
+    save.disabled = true; // the two would write the same pages at once
+    note.hidden = false;
+    note.textContent = 'Opening the PDF';
+    try {
+      const got = await importFromPdf(p, (i, n) => { note.textContent = `Reading page ${i} of ${n}`; });
+      const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+      note.textContent = `${got.text || got.headings || got.links ? `Added: text on ${n(got.text, 'page', 'pages')}, ${n(got.headings, 'contents entry', 'contents entries')}, ${n(got.links, 'link', 'links')}.` : 'Nothing new was found in the PDF.'}${got.linksNeedPlan ? ' The PDF also has links, which come with Starter and above.' : ''}`;
+    } catch (err) {
+      console.error(err);
+      note.textContent = `Could not read the PDF. ${err?.message || ''}`;
+    }
+    btn.disabled = false;
+    save.disabled = false;
+    busy = false;
+  });
   // Warn before leaving mid-save, so a half-finished save can be retried from this tab.
   const guard = (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', guard);

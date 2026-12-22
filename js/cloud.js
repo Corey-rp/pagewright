@@ -3,6 +3,8 @@
 // the views already use ({ id, title, coverUrl, pages, ... }) with source 'cloud'.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SCHEMA, SUPABASE_BUCKET, SERVER_MAX_FILE_MB } from './config.js';
 import { extFor, makeCover } from './media.js';
+import { openPdf } from './pdf.js';
+import { readPage, pageHeadings, placeLinks } from './pdftext.js';
 import { toast } from './ui.js';
 
 let client = null;
@@ -434,6 +436,7 @@ export async function getPages(pub) {
       type: p.type, src: url(p.path), thumb: url(p.thumb_path), poster: url(p.poster_path),
       width: p.width, height: p.height, duration: p.duration_s,
       links: p.type === 'image' && Array.isArray(p.links) ? p.links : [],
+      path: p.type === 'image' ? p.path : '',
       original: p.original_path && url(p.original_path) ? {
         src: url(p.original_path), page: isPdf ? (p.original_page ?? 0) : null,
         width: p.original_width, height: p.original_height, isPdf,
@@ -719,6 +722,88 @@ export async function updatePageLinks(rowId, links) {
   if (error) throw planError(error);
 }
 
+// ------------------------------------------------------------------ page text and contents (0019)
+let textReady = true; // false once we learn 0019_page_text.sql has not run
+const TEXT_SETUP = 'Text and contents from PDFs need the 0019_page_text.sql database update. See SETUP-SUPABASE.md.';
+const textMissing = (e) => !!e && /page_texts/.test(e.message || '') && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|schema cache/i.test(e.message || ''));
+
+/**
+ * What is stored for the pages of `pub`, as Map(image path -> { headings, hasText, body }). `body`
+ * is only fetched when asked for. Pages the reader may not open are not in the map.
+ */
+export async function getPageTexts(pub, withBody = false) {
+  await init();
+  if (!textReady) return new Map();
+  const { data, error } = await forPub(client.from('page_texts').select(`path, headings, has_text${withBody ? ', body' : ''}`).eq('publication_id', pub.id), pub.id);
+  if (textMissing(error)) { textReady = false; return new Map(); }
+  if (error) throw error;
+  return new Map(data.map((r) => [r.path, { headings: Array.isArray(r.headings) ? r.headings : [], hasText: r.has_text, body: r.body || '' }]));
+}
+
+/** Saves [{ path, text, headings }] for pages that are already in the book. Empty ones are skipped. */
+async function savePageTexts(pubId, list) {
+  const rows = list.filter((x) => x.path && (x.text || x.headings?.length))
+    .map((x) => ({ publication_id: pubId, path: x.path, body: x.text || '', headings: x.headings || [] }));
+  for (let i = 0; textReady && i < rows.length; i += 25) {
+    const { error } = await client.from('page_texts').upsert(rows.slice(i, i + 25), { onConflict: 'publication_id,path' });
+    if (textMissing(error)) { textReady = false; console.warn(TEXT_SETUP); return; }
+    if (error) throw error;
+  }
+}
+/** For publishing and saving pages: the pages themselves are safe by now, so a failure here only warns. */
+async function keepPageTexts(pubId, list) {
+  try { await savePageTexts(pubId, list); } catch (err) {
+    console.warn('Could not save the text of the pages', err);
+    toast('The pages are saved, but their text could not be. Try "Bring in from the PDF" under Edit pages.');
+  }
+}
+
+/** The plan that decides what the pages of a book may hold: its team's, or the publisher's own. */
+const planFor = (teamId) => (teamId ? 'team' : profile?.plan || 'free');
+
+/**
+ * Reads the kept original PDFs of a published book again and saves their text, contents and links.
+ * Links are only added to pages that have none, so links drawn by hand stay. Resolves to
+ * { pages, text, headings, links, linksNeedPlan }.
+ */
+export async function importFromPdf(pub, onProgress) {
+  await init();
+  if (!session || !(await mayEdit(pub))) throw new Error('Only the publisher or a team editor can do this.');
+  await getPageTexts(pub);
+  if (!textReady) throw new Error(TEXT_SETUP);
+  const { data: rows, error } = await client.from('pages').select('id, idx, type, path, links, original_path, original_page').eq('publication_id', pub.id).order('idx');
+  if (error) throw error;
+  const fromPdf = (r) => r.type === 'image' && r.original_path && Number.isInteger(r.original_page);
+  const docs = [...new Set(rows.filter(fromPdf).map((r) => r.original_path))];
+  if (!docs.length) throw new Error('The original PDF of this publication was not kept.');
+  const urls = isLocked(pub) ? await signPaths(docs) : null;
+  const read = new Map(); // row id -> { text, links, headings }
+  const total = rows.filter(fromPdf).length;
+  for (const path of docs) {
+    const res = await fetch(urls ? urls.get(path) : publicUrl(path));
+    if (!res.ok) throw new Error(`The original PDF could not be opened (${res.status}).`);
+    const { pdf, task } = await openPdf({ data: new Uint8Array(await res.arrayBuffer()) });
+    try {
+      const headings = await pageHeadings(pdf);
+      for (const r of rows.filter((x) => fromPdf(x) && x.original_path === path && x.original_page < pdf.numPages)) {
+        read.set(r.id, await readPage(pdf, r.original_page, headings));
+        onProgress?.(read.size, total);
+      }
+    } finally { task.destroy(); }
+  }
+  await savePageTexts(pub.id, rows.map((r) => ({ path: r.path, text: read.get(r.id)?.text, headings: read.get(r.id)?.headings })));
+  const got = [...read.values()];
+  const sum = { pages: read.size, text: got.filter((g) => g.text).length, headings: got.reduce((n, g) => n + g.headings.length, 0), links: 0, linksNeedPlan: false };
+  const placed = placeLinks(rows.map((r) => ({ links: read.get(r.id)?.links, doc: r.original_path, docPage: r.original_page })));
+  for (const [i, r] of rows.entries()) {
+    if (!placed[i].length || r.links?.length) continue;
+    if (planFor(pub.teamId) === 'free') { sum.linksNeedPlan = true; break; }
+    await updatePageLinks(r.id, placed[i]);
+    sum.links += placed[i].length;
+  }
+  return sum;
+}
+
 /** Statistics for the signed-in publisher: all publications, or one (pubId). */
 export async function getStats(pubId = null, days = 30) {
   await init();
@@ -859,8 +944,28 @@ export async function savePages(pub, items, onProgress) {
   const RANGE = 100000;
   const maxIdx = oldRows.length ? Math.max(...oldRows.map((r) => r.idx)) : -1;
   const base = Math.ceil((maxIdx + 1) / RANGE) * RANGE;
-  const newRows = rows.map(({ id: _id, ...r }) => ({ ...r, idx: base + r.idx }));
-  const { error: insErr } = await client.from('pages').insert(newRows);
+  // Jumps between pages follow the pages: a link to old page 4 goes wherever that page is now,
+  // and goes away with it. Links on pages new to the book come from their PDF.
+  const oldAt = new Map(oldRows.map((r) => [r.id, r]));
+  const newAt = new Map(items.flatMap((p, i) => (p.existing ? [[p.existing.row.id, i]] : [])));
+  const placed = placeLinks(items.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+  if (items.some((p) => p.existing && !oldAt.has(p.existing.row.id))) {
+    throw new Error('These pages were changed somewhere else. Reload this page and try again.');
+  }
+  const linksOf = (p, i) => {
+    if (!p.existing) return planFor(pub.teamId) === 'free' ? [] : placed[i];
+    return (oldAt.get(p.existing.row.id)?.links || []).flatMap((a) => {
+      if (!a.page) return [a];
+      const at = newAt.get(oldRows[a.page - 1]?.id); // undefined when that page was removed
+      return at === undefined ? [] : [{ ...a, page: at + 1 }];
+    });
+  };
+  const newRows = rows.map(({ id: _id, ...r }, i) => ({ ...r, idx: base + r.idx, ...(cols.has('links') ? { links: linksOf(items[i], i) } : {}) }));
+  let { data: saved, error: insErr } = await client.from('pages').insert(newRows).select('*');
+  if (insErr?.hint === 'pagewright_plan') {
+    // A plan without links keeps the ones it has, exactly as they are, but cannot change them.
+    ({ data: saved, error: insErr } = await client.from('pages').insert(newRows.map((r, i) => ({ ...r, links: oldAt.get(items[i].existing?.row.id)?.links || [] }))).select('*'));
+  }
   if (insErr) {
     if (uploaded.length) await bucket.remove(uploaded).catch(() => {});
     throw insErr;
@@ -870,6 +975,12 @@ export async function savePages(pub, items, onProgress) {
     const { error: delErr } = await client.from('pages').delete().in('id', oldIds);
     if (delErr) throw new Error(`The new page order was saved, but the old pages could not be removed, so they may show twice. Press Save again. (${delErr.message})`);
   }
+  // The old rows are gone. If a later step fails, Save can be pressed again from the same editor,
+  // so its pages must point at the rows that exist now.
+  const savedAt = new Map((saved || []).map((r) => [r.idx, r]));
+  items.forEach((p, i) => { if (p.existing && savedAt.has(newRows[i].idx)) p.existing.row = savedAt.get(newRows[i].idx); });
+
+  await keepPageTexts(pub.id, items.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
 
   // 3. Cover and page count follow the first page.
   onProgress?.({ overall: 0.92, text: 'Updating the cover' });
@@ -1012,6 +1123,8 @@ export async function publish(meta, pages, cover, original, onProgress) {
     await Promise.all([worker(), worker(), worker()]);
 
     const hasEmbeds = pages.some((p) => p.type === 'embed');
+    const placed = placeLinks(pages.map((p) => ({ links: p.pdf?.links, doc: p.pdf?.doc, docPage: p.pdf?.page })));
+    const withLinks = planFor(teamId) !== 'free' && placed.some((l) => l.length);
     let rows = pages.map((p, i) => ({
       publication_id: id, idx: i, type: p.type,
       ...(hasEmbeds ? {
@@ -1026,6 +1139,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
       original_page: p.orig?.blob && Number.isInteger(p.orig.page) ? p.orig.page : null,
       original_width: p.orig?.width ? Math.round(p.orig.width) : null,
       original_height: p.orig?.height ? Math.round(p.orig.height) : null,
+      ...(withLinks ? { links: placed[i] } : {}),
     }));
     for (let i = 0; i < rows.length; i += 200) {
       let { error } = await client.from('pages').insert(rows.slice(i, i + 200));
@@ -1040,6 +1154,7 @@ export async function publish(meta, pages, cover, original, onProgress) {
       }
       if (error) throw error;
     }
+    await keepPageTexts(id, pages.map((p, i) => ({ path: rows[i].path, text: p.pdf?.text, headings: p.pdf?.headings })));
     const { error: upErr } = await client.from('publications').update({
       cover_path: pathOf('cover', 'cover'), original_path: pathOf('original', 'original'), status: 'published',
     }).eq('id', id);

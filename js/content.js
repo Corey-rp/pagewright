@@ -25,7 +25,7 @@ const FEATURE_GROUPS = [
       ['PDFs, photos and video', 'Drop in a PDF, a folder of photos or a short video. Pages are prepared in your browser, so big files never wait on a server to convert.'],
       ['Link pages', 'Add a YouTube, Vimeo, Instagram, TikTok, X, Spotify or SoundCloud link as its own page, playable inside the book.'],
       ['Reorder and replace', 'Drag pages into a new order, add more or remove some after publishing. Readers keep the same link.'],
-      ['Clickable links', 'Draw a box over part of a page and send readers to your shop, a booking page or another page of the book.', 'Starter'],
+      ['Clickable links', 'Draw a box over part of a page and send readers to your shop, a booking page or another page of the book. Links already in your PDF come along.', 'Starter'],
     ],
   },
   {
@@ -33,6 +33,7 @@ const FEATURE_GROUPS = [
     items: [
       ['Real page turns', 'Pages curl and turn like paper, with an optional page sound. A single page on phones, a spread on wider screens.'],
       ['Scroll mode', 'Readers who prefer it can switch to one long column of pages.'],
+      ['Search and read as text', 'Find a word anywhere in a PDF book, open its contents list, or read the words alone in large, plain type.'],
       ['Zoom and full screen', 'Pinch or use the buttons to read the small print. Sharp pages from PDFs, even zoomed in.'],
       ['Comments and pinned notes', 'Readers can comment under a publication or pin a note to a spot on a page. You can turn comments off.'],
     ],
@@ -187,6 +188,8 @@ const GUIDES = [
       ['p', 'The first page shows alone as the cover, then pages pair up. If the inside spreads look misaligned, check for a missing inside cover and add a blank page after the cover.'],
       ['h', 'Mind the file size'],
       ['p', `Files can be ${fileLimitText()}. Exporting images at 150 to 200 pixels per inch usually keeps a 40-page magazine well under that and still sharp when zoomed.`],
+      ['h', 'Keep the text as text'],
+      ['p', 'If you can select the words in your PDF, readers can search them and read them as plain text, and screen readers can read them aloud. A scan is only a picture: run text recognition (OCR) on it first. Export with bookmarks or a table of contents switched on, and the book gets a contents list too.'],
       ['h', 'Leave bleed and crop marks out'],
       ['p', 'Printer marks and bleed show on screen as white edges and lines. Export without them.'],
     ],
@@ -232,7 +235,7 @@ const GUIDES = [
       ['h', 'Check on a phone'],
       ['p', 'Boxes keep their place at any size, but a small box is hard to tap. Make boxes at least the size of a fingertip on a phone screen.'],
       ['h', 'Links stay when you reorder'],
-      ['p', 'Links belong to the page, so moving the page in Edit pages keeps its links. Links to another page point at a page number, so check them after reordering.'],
+      ['p', 'Links belong to the page, so moving the page in Edit pages keeps its links. Links to another page follow that page to its new place.'],
     ],
   },
 ];
@@ -281,6 +284,7 @@ const HELP = [
   ['publishing', 'Publishing and editing', [
     ['edit-details', 'Changing the title, description or category', 'Open your Dashboard, find the publication and choose Edit. Changes show to readers straight away.'],
     ['edit-pages', 'Adding, removing or reordering pages', 'In your Dashboard choose Edit pages next to the publication. Drag pages into order, add new files or remove pages, then Save. The link and the statistics stay the same.'],
+    ['pdf-text', 'Search, contents and links from a PDF', 'When you add a PDF, its text, contents list and links come along with the pages. Readers get Search and Read as text in the reader, and Contents if the PDF has bookmarks. Links need Starter or above. For a book you published before, choose Edit pages in your Dashboard, then Bring in. A scanned PDF has no text to bring.'],
     ['file-size', 'My file is too big', `Files can be ${fileLimitText()}. For PDFs, export images at 150 to 200 pixels per inch. For video, trim it or export as 720p H.264 MP4.`],
     ['delete', 'Deleting a publication', 'Choose Delete in your Dashboard or on the publication page. This removes it for everyone, with its files and comments, and cannot be undone.'],
   ]],
@@ -305,7 +309,7 @@ const HELP = [
   ]],
   ['collections', 'Collections and links', [
     ['collections', 'Creating a collection', 'In your Dashboard open Collections, give the collection a name and choose Create. Then choose publications to add and put them in order. Collections show as tabs on your profile. Free accounts can have up to 3.'],
-    ['links', 'Adding clickable links to a page', 'In your Dashboard choose Links next to a publication. Drag a box over part of a page, choose a web address or another page, and Save the page. Links work on photo and PDF pages (Starter and above).'],
+    ['links', 'Adding clickable links to a page', 'In your Dashboard choose Links next to a publication. Drag a box over part of a page, choose a web address or another page, and Save the page. Links work on photo and PDF pages (Starter and above). Links that are already in your PDF are added for you.'],
     ['links-safety', 'Which web addresses can I link to?', 'Addresses starting with https:// or http://, and email addresses. Links always open in a new tab.'],
   ]],
   ['account', 'Account and plans', [
@@ -369,6 +373,7 @@ const GO = {
   'edit-details': ['Open your Dashboard', '#/dashboard'],
   'edit-pages': ['Open your Dashboard', '#/dashboard'],
   delete: ['Open your Dashboard', '#/dashboard'],
+  'pdf-text': ['Open your Dashboard', '#/dashboard'],
   gif: ['Open your Dashboard', '#/dashboard'],
   'promo-kit': ['Open your Dashboard', '#/dashboard'],
   branding: ['Open Branding', '#/dashboard/branding'],
@@ -604,7 +609,7 @@ const LEGAL_PAGES = {
       ['ul', [
         '<strong>Your account:</strong> your email address and password (stored scrambled; we cannot read it).',
         '<strong>Your profile:</strong> the handle, display name, bio and social links you choose to add.',
-        '<strong>What you publish:</strong> your files, page images, titles, descriptions, collections, page links and settings.',
+        '<strong>What you publish:</strong> your files, page images, the text and contents list of your PDFs, titles, descriptions, collections, page links and settings.',
         '<strong>Comments</strong> you post, with your handle.',
         '<strong>Purchases and sales:</strong> what was bought, when, the price, the fee and the Stripe payment reference. Your card details go straight to Stripe; we never see or store them.',
         '<strong>Reading statistics:</strong> for publishers, anonymous counts of which pages were opened and for how long. They are not linked to your account and contain no IP address.',

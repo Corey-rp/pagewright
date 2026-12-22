@@ -36,6 +36,8 @@ export const PLAN_FEATURES = [
     { label: 'Zoom', ...ALL },
     { label: 'Full screen', ...ALL },
     { label: 'Page overview and contents', ...ALL },
+    // js/booktext.js, 0019_page_text.sql (PDF pages with real text)
+    { label: 'Search inside PDF books, and read them as text', ...ALL, card: 'Search inside PDF books, and read them as text' },
     { label: 'Page-turn sound', ...ALL },
     // index.html:5 viewport; reader shows one page on phones
     { label: 'Phones and tablets', ...ALL },
@@ -64,7 +66,7 @@ export const PLAN_FEATURES = [
   ] },
   { section: 'Readers and shelves', rows: [
     // 0010_page_links.sql:77: free is refused; js/dashboard.js:497
-    { label: 'Clickable links and page jumps', free: false, starter: true, pro: true, team: true, card: 'Clickable links and page jumps' },
+    { label: 'Clickable links and page jumps', free: false, starter: true, pro: true, team: true, card: 'Clickable links and page jumps, including the ones in your PDF' },
     // js/cloud.js:516 (allow_comments), js/pins.js, js/reader.js:188
     { label: 'Comments and pinned notes', ...ALL, card: 'Comments and pinned notes' },
     // 0009_collections.sql:122-125: free holds 3, others unlimited

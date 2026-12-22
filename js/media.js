@@ -7,9 +7,11 @@
 //   image pages: { blob: <the file as uploaded>, mime, ext, width, height, page: null }
 //   PDF pages:   { blob: <the source PDF, shared by all its pages>, mime, ext, page: <0-based> }
 //   null when there is none (videos are their own original) or the file is above maxBytes.
+// PDF pages also carry `pdf`: { doc: <the file>, page: <0-based>, text, links, headings } (js/pdftext.js).
 // Link pages (social posts, js/embeds.js) are { type: 'embed', embed: { provider, id, url, kind }, label }
 // with no blobs; makeCover() draws a card for them.
 import { openPdf, renderPage } from './pdf.js';
+import { readPage, pageHeadings } from './pdftext.js';
 import { PROVIDERS, providerName } from './embeds.js';
 
 export const MAX_EDGE = 2000;
@@ -161,6 +163,7 @@ async function processPdf(file, onStep, maxBytes) {
   const pages = [];
   const keep = !maxBytes || file.size <= maxBytes;
   try {
+    const headings = await pageHeadings(pdf);
     for (let i = 1; i <= pdf.numPages; i++) {
       onStep?.(i, pdf.numPages);
       const pg = await pdf.getPage(i);
@@ -175,6 +178,7 @@ async function processPdf(file, onStep, maxBytes) {
         thumb: thumb.blob, poster: null, duration: null, label: `Page ${i} · ${file.name}`, source: file.name,
         orig: keep ? { blob: file, mime: 'application/pdf', ext: 'pdf', width: Math.round(vp.width), height: Math.round(vp.height), page: i - 1 } : null,
         warning: !keep && i === 1 ? ORIGINAL_TOO_LARGE : null,
+        pdf: { doc: file, page: i - 1, ...await readPage(pdf, i - 1, headings) },
       });
       canvas.width = 0; canvas.height = 0;
     }

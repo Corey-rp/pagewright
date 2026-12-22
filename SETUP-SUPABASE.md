@@ -266,6 +266,12 @@ How it works: the webhook reads the subscription's items from Stripe: one Team b
 
 Members changes use `always_invoice` proration: added members are charged for the rest of the period immediately (so nobody has seats for free until the next renewal), and removed members are credited at once to the customer's Stripe balance for the next invoice. The change is made with `error_if_incomplete`, so a declined card changes nothing. The first extra member added to a Team that had none is billed under the Team product on the invoice (a Stripe limit: items added to a running subscription need an existing product).
 
+## Text, contents and links from PDFs (0019)
+
+Run `supabase/migrations/0019_page_text.sql` in the SQL Editor, after 0018. It is safe to run again and changes nothing outside the `pagewright` schema. It adds one table, `page_texts`: the text of each PDF page and the headings of the PDF's contents list that point at it, tied to the page's image. The text of a book for sale is locked the same way its page images are: visitors get the preview pages, buyers and the publisher get all of it.
+
+Until it has run, publishing works as before (links in PDFs are still added on Starter and above, because they use 0010) and the reader shows no Search, Contents or Read as text for uploaded books. For books published earlier, open Edit pages and choose **Bring in**: it reads the kept original PDF again.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.

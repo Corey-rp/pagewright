@@ -64,6 +64,15 @@ export async function getPages(pub) {
   return store.getLocalPages(pub);
 }
 
+/** Stored text and contents of a cloud book: Map(image path -> { headings, hasText, body }). */
+export async function getPageTexts(pub, withBody = false) {
+  if (pub.source !== 'cloud') return new Map();
+  return (await cloud()).getPageTexts(pub, withBody);
+}
+
+/** Reads the kept original PDF again and saves its text, contents and links (cloud books). */
+export async function importFromPdf(pub, onProgress) { return (await cloud()).importFromPdf(pub, onProgress); }
+
 /** Pages of a publication for the page editor (owner only): { items, revoke }. */
 export async function getEditablePages(pub) {
   if (pub.source === 'cloud') return (await cloud()).getEditablePages(pub);

@@ -12,6 +12,7 @@
 // or the page rendered from the source PDF) and release them when zooming out or moving away.
 import { PageFlip } from '../vendor/page-flip/page-flip.module.js';
 import { openPdf, renderPage, getOutline, canvasToBlob } from './pdf.js';
+import { BookText } from './booktext.js';
 import { icon, esc, siteBase, prefersReducedMotion, a11yOpener, $, $$ } from './ui.js';
 import { isSoundOn, setSound, whoosh } from './sound.js';
 import { openShareDialog } from './share.js';
@@ -141,6 +142,8 @@ export class Reader {
       }
       addView(this.pub).catch(() => {});
       if (this.pdf) getOutline(this.pdf).then((items) => !this.destroyed && this.setupToc(items));
+      this.words = new BookText(this);
+      this.words.load();
       this.root.focus({ preventScroll: true });
     } catch (err) {
       if (this.destroyed) return;
@@ -160,6 +163,7 @@ export class Reader {
     this.vEls?.forEach((_, i) => this.unloadV(i));
     this.releaseDeep();
     this.pins?.destroy();
+    this.words?.destroy();
     this.reads?.destroy();
     try { this.flip?.destroy(); } catch { /* already detached */ }
     if (this.ownThumbUrls) this.thumbUrls.forEach((u) => u && URL.revokeObjectURL(u));
@@ -200,6 +204,8 @@ export class Reader {
           ${this.embed ? '' : a11yOpener()}
           ${btn('more', 'More options', 'more', 'aria-expanded="false" aria-haspopup="true"', 'reader-more__btn')}
           <div class="reader-more">
+            ${btn('search', 'Search in this book', 'search', 'hidden aria-expanded="false"')}
+            ${btn('text', 'Read as text', 'text', 'hidden aria-pressed="false"')}
             ${canShare ? btn('share', 'Share', 'share') : ''}
             ${btn('mode', 'Vertical scrolling', 'rows', `aria-pressed="${vertical}"`)}
             ${allowDownload ? btn('download', 'Download', 'download') : ''}
@@ -239,6 +245,13 @@ export class Reader {
         <div class="reader-panel__head"><h2>Contents</h2><button class="icon-btn" type="button" data-act="close-panel" aria-label="Close table of contents">${icon('close')}</button></div>
         <div class="reader-panel__body"><ul class="toc"></ul></div>
       </aside>
+      <aside class="reader-panel" data-panel="search" hidden aria-label="Search in this book">
+        <div class="reader-panel__head"><h2>Search</h2><button class="icon-btn" type="button" data-act="close-panel" aria-label="Close search">${icon('close')}</button></div>
+        <div class="reader-panel__find"><label class="vh" for="pw-find">Search in this book</label><input id="pw-find" name="find" type="search" placeholder="A word or phrase…" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
+        <p class="find-count meta" role="status"></p>
+        <div class="reader-panel__body"><ol class="find"></ol></div>
+      </aside>
+      <section class="reader-text" hidden tabindex="0" aria-label="Text of ${esc(p.title)}"></section>
     </div>`;
     this.root = $('.reader', this.host);
     this.els = {
@@ -255,6 +268,8 @@ export class Reader {
       zoomLevel: $('.zoom-level', this.root),
       thumbsPanel: $('[data-panel="thumbs"]', this.root),
       tocPanel: $('[data-panel="toc"]', this.root),
+      searchPanel: $('[data-panel="search"]', this.root),
+      text: $('.reader-text', this.root),
     };
   }
 
@@ -794,21 +809,25 @@ export class Reader {
 
   // ---------------------------------------------------------------- panels
   togglePanel(name, force) {
-    const panel = name === 'toc' ? this.els.tocPanel : this.els.thumbsPanel;
-    const other = name === 'toc' ? this.els.thumbsPanel : this.els.tocPanel;
+    const panels = { toc: this.els.tocPanel, thumbs: this.els.thumbsPanel, search: this.els.searchPanel };
+    const panel = panels[name];
     const open = force ?? panel.hidden;
-    other.hidden = true;
+    Object.values(panels).forEach((p) => { p.hidden = true; });
     panel.hidden = !open;
-    $$('[data-act="toc"], [data-act="thumbs"]', this.root).forEach((b) => b.setAttribute('aria-expanded', String(b.dataset.act === name && open)));
+    $$('[data-act="toc"], [data-act="thumbs"], [data-act="search"]', this.root).forEach((b) => b.setAttribute('aria-expanded', String(b.dataset.act === name && open)));
     if (open && name === 'thumbs') this.buildThumbs();
-    if (open) $('.reader-panel__body button, .reader-panel__head button', panel)?.focus();
-    else $(`[data-act="${name}"]`, this.root)?.focus();
+    if (open && name === 'search') { this.words?.openSearch(); return; }
+    if (open) { $('.reader-panel__body button, .reader-panel__head button', panel)?.focus(); return; }
+    // On phones Search sits in the closed More menu, so focus goes to the menu button.
+    const opener = $(`[data-act="${name}"]`, this.root);
+    (opener?.checkVisibility?.() === false ? $('[data-act="more"]', this.root) : opener)?.focus();
   }
 
   closePanels() {
-    const wasOpen = !this.els.thumbsPanel.hidden || !this.els.tocPanel.hidden;
+    const wasOpen = !this.els.thumbsPanel.hidden || !this.els.tocPanel.hidden || !this.els.searchPanel.hidden;
     if (!this.els.thumbsPanel.hidden) this.togglePanel('thumbs', false);
     if (!this.els.tocPanel.hidden) this.togglePanel('toc', false);
+    if (!this.els.searchPanel.hidden) this.togglePanel('search', false);
     return wasOpen;
   }
 
@@ -887,9 +906,10 @@ export class Reader {
   bindUi() {
     const r = this.root;
     this.on(r, 'click', (e) => {
-      const thumb = e.target.closest('.thumb, .toc button');
+      const thumb = e.target.closest('.thumb, .toc button, .find button');
       if (thumb) {
         this.goTo(Number(thumb.dataset.page));
+        this.words?.follow(Number(thumb.dataset.page));
         if (window.innerWidth < 900) this.closePanels();
         return;
       }
@@ -908,6 +928,9 @@ export class Reader {
         case 'zoom-out': this.zoomStep(-1); break;
         case 'thumbs': this.togglePanel('thumbs'); break;
         case 'toc': this.togglePanel('toc'); break;
+        case 'search': this.togglePanel('search'); break;
+        case 'text': this.words?.toggleText(); break;
+        case 'text-page': this.words?.toggleText(false, Number(b.dataset.page)); break;
         case 'close-panel': this.closePanels(); break;
         case 'pins': this.pins?.setVisible(!this.pins.visible); break;
         case 'pin-add': if (this.pins?.placing) this.pins.stopPlacing(); else this.pins?.startPlacing(); break;
@@ -937,7 +960,10 @@ export class Reader {
     this.on(window, 'keydown', (e) => {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.target.closest?.('input, textarea, select, dialog, video, .pw-media, .pw-embed, [contenteditable="true"]')) return;
+      // While reading as text the keys scroll the text, as on any page.
+      if (this.words?.textOpen && !['Escape', '/'].includes(e.key)) return;
       switch (e.key) {
+        case '/': if (!this.words?.ready) return; this.togglePanel('search', true); break;
         case 'ArrowLeft': case 'PageUp': this.prev(); break;
         case 'ArrowRight': case 'PageDown': this.next(); break;
         case 'ArrowUp': if (this.mode !== 'vertical') return; this.prev(); break;
@@ -951,6 +977,7 @@ export class Reader {
           if (this.toggleMore(false)) break;
           if (this.pins?.escape()) break;
           if (this.closePanels()) break;
+          if (this.words?.toggleText(false)) break;
           if (this.zoom > 1) { this.setZoom(1); break; }
           if (fsElement()) break; // the browser exits full screen itself
           if (!this.embed) location.hash = `#/doc/${this.pub.id}`;

@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0018 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0019 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -518,6 +518,74 @@ async function main() {
     eq(await limit(), 12, 'restored after a failed Stripe change');
     await as(null, 'select pagewright.billing_restore_seats($1, $2::uuid, false, 3)', [fnSecret, U.plain.id]);
     eq(await limit(), 12, 'restore never lowers');
+  });
+
+  // ---------------------------------------------------------------- 0019: page text
+  await test('0019 runs a second time (idempotent)', async () => {
+    await db.exec(readFileSync(join(migDir, '0019_page_text.sql'), 'utf8'));
+  });
+
+  await test('page text: follows the book\'s visibility, and only its editors write it', async () => {
+    const id = uuid(400);
+    const path = (n) => `${U.outsider.id}/${id}/p-${n}.webp`;
+    const T2 = "insert into pagewright.page_texts (publication_id, path, body, headings) values ($1, $2, $3, $4::jsonb)";
+    const seen = (u) => val(u, 'select count(*)::int from pagewright.page_texts where publication_id = $1', [id]);
+    await makePub('outsider', { id, owner: U.outsider.id, title: 'Text', status: 'draft' });
+    for (const n of [1, 2, 3]) await as('outsider', "insert into pagewright.pages (publication_id, idx, type, path) values ($1, $2, 'image', $3)", [id, n, path(n)]);
+    for (const n of [1, 2, 3]) await as('outsider', T2, [id, path(n), `words ${n}`, '[{"t":"Heading","d":0}]']);
+    eq(await seen('outsider'), 3, 'owner reads a draft');
+    eq(await seen(null), 0, 'a draft is hidden');
+    await as('outsider', "update pagewright.publications set status = 'published' where id = $1", [id]);
+    eq(await seen(null), 3, 'public');
+    await denied('ed1', T2, [id, path(1), 'x', '[]'], /row-level security/);
+    await denied(null, T2, [id, path(1), 'x', '[]'], /permission denied/);
+    eq((await as('ed1', "update pagewright.page_texts set body = 'x' where publication_id = $1 returning path", [id])).rows.length, 0, 'foreign update');
+    eq((await as('ed1', 'delete from pagewright.page_texts where publication_id = $1 returning path', [id])).rows.length, 0, 'foreign delete');
+    await denied('outsider', T2, [id, path(9), 'x', '[]'], /row-level security/); // no such page
+    await denied('outsider', T2, [id, 'a/b/c', 'x', '[]'], /page_texts_path_check|row-level security/);
+    await denied('outsider', 'update pagewright.page_texts set body = $2 where publication_id = $1', [id, 'x'.repeat(20001)], /page_texts_body_check/);
+    // Unlisted and private.
+    await root_('alter table pagewright.publications disable trigger publications_visibility_plan');
+    await root_("update pagewright.publications set visibility = 'unlisted' where id = $1", [id]);
+    eq(await seen(null), 0, 'unlisted without its id');
+    await root_("select set_config('request.headers', $1, false)", [JSON.stringify({ 'x-pw-pub': id })]);
+    eq(await seen(null), 3, 'unlisted with its id');
+    await root_("update pagewright.publications set visibility = 'private' where id = $1", [id]);
+    eq(await seen(null), 0, 'private');
+    eq(await seen('outsider'), 3, 'private, owner');
+    await root_("select set_config('request.headers', '{}', false)");
+    await root_("update pagewright.publications set visibility = 'public' where id = $1", [id]);
+    await root_('alter table pagewright.publications enable trigger publications_visibility_plan');
+  });
+
+  await test('page text of a book for sale: preview pages only, everything for a buyer', async () => {
+    const id = uuid(400);
+    const seen = async (u) => (await rows(u, 'select body from pagewright.page_texts where publication_id = $1 order by path', [id])).map((r) => r.body);
+    await root_('alter table pagewright.publications disable trigger publications_sale_check');
+    await root_('update pagewright.publications set price_cents = 500, preview_pages = 1 where id = $1', [id]);
+    eq(await seen(null), ['words 1'], 'visitor');
+    eq(await seen('plain'), ['words 1'], 'signed in, not bought');
+    eq((await seen('outsider')).length, 3, 'publisher');
+    await root_("insert into pagewright.purchases (publication_id, buyer, livemode, amount_cents, currency, fee_cents, status, stripe_session_id) values ($1, $2, pagewright.sales_live(), 500, 'usd', 25, 'paid', 'cs_text')", [id, U.plain.id]);
+    eq((await seen('plain')).length, 3, 'buyer');
+    await root_("update pagewright.purchases set status = 'refunded' where publication_id = $1", [id]);
+    eq(await seen('plain'), ['words 1'], 'refunded');
+    await root_('delete from pagewright.purchases where publication_id = $1', [id]);
+    await root_('update pagewright.publications set price_cents = null where id = $1', [id]);
+    await root_('alter table pagewright.publications enable trigger publications_sale_check');
+  });
+
+  await test('page text survives a reorder and goes with its page and its book', async () => {
+    const id = uuid(400);
+    const n = () => val('outsider', 'select count(*)::int from pagewright.page_texts where publication_id = $1', [id]);
+    const old = (await rows('outsider', 'select id, path from pagewright.pages where publication_id = $1 order by idx', [id]));
+    // As savePages does: insert the kept pages again in a new order, then delete the old rows.
+    for (const [i, p] of [old[2], old[0]].entries()) await as('outsider', "insert into pagewright.pages (publication_id, idx, type, path) values ($1, $2, 'image', $3)", [id, 100 + i, p.path]);
+    eq(await n(), 3);
+    for (const p of old) await as('outsider', 'delete from pagewright.pages where id = $1', [p.id]);
+    eq(await n(), 2, 'only the removed page lost its text');
+    await as('outsider', 'delete from pagewright.publications where id = $1', [id]);
+    eq(await root_('select count(*)::int as c from pagewright.page_texts').then((r) => r.rows[0].c), 0, 'gone with the book');
   });
 
 }
