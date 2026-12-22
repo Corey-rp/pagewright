@@ -331,6 +331,12 @@ Files above 6 MB are uploaded in pieces (`js/bigupload.js`), so a dropped connec
 
 Watch the cost: large videos use storage and, each time they are watched, downloads. Supabase shows both under **Usage**, and its spend cap stops surprises.
 
+## The Free limit (0025)
+
+Run `supabase/migrations/0025_free_book_limit.sql` in the SQL Editor, after 0024. It is safe to run again and changes no data. It ends with one row that says `ready, 5 publications on Free`. From then on the database refuses a sixth published publication on a Free account. An account that already has more keeps them all and can edit them, and can add a new one when it has fewer than 5. Unfinished uploads do not count. Team books follow the team owner's plan.
+
+The number lives in two places: `FREE_BOOKS` in `js/config.js` (what the site shows and checks first) and `free_limit` in 0025 (what the database enforces). Change both together.
+
 ## Video formats
 
 MP4 (H.264) plays in every browser. WebM plays everywhere except some older iPhones. MOV files from iPhones often use HEVC, which many browsers on Windows and Android cannot play. Pagewright warns you when your own browser cannot preview a file. HEIC photos are not accepted: convert them to JPEG first.

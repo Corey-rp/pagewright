@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0024 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0025 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -1073,6 +1073,77 @@ async function main() {
     await setPlan('lockO', 'free'); // the team is paused with its owner's plan
     await refused(who, MEDIA, `${t.owner}/${t.id}/team-big-3.mp4`, { contentLength: 60 * MB });
     await setPlan(who, before);
+  });
+  // ---------------------------------------------------------------- 0025 the Free limit
+  for (const [k, n] of [['cap', 60], ['cap2', 61]]) {
+    U[k] = { id: uuid(n), email: `${k}@x.test` };
+    await root_('insert into auth.users (id, email) values ($1, $2)', [U[k].id, U[k].email]);
+    await as(k, 'select pagewright.ensure_profile()');
+  }
+  const FULL = /holds up to 5 publications/;
+  const add = (who, n, status = 'published', extra = {}) => makePub(who, { id: uuid(n), owner: U[who].id, title: `B${n}`, status, ...extra });
+  const addSql = "insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, 'book', 'More', 1, $3)";
+  const have = async (who) => (await root_("select count(*)::int as n from pagewright.publications where owner = $1 and status = 'published'", [U[who].id])).rows[0].n;
+  const drop = (who, n) => as(who, 'delete from pagewright.publications where id = $1', [uuid(n)]);
+  await test('free limit: 0025 runs a second time and says it is ready', async () => {
+    const out = await db.exec(readFileSync(join(migDir, '0025_free_book_limit.sql'), 'utf8'));
+    eq(out[out.length - 1].rows, [{ result: 'ready, 5 publications on Free' }]);
+  });
+  await test('free limit: five fit, a sixth is refused before anything uploads, and deleting one makes room', async () => {
+    for (let n = 1001; n <= 1005; n++) await add('cap', n);
+    await denied('cap', addSql, [uuid(1006), U.cap.id, 'published'], FULL);
+    await denied('cap', addSql, [uuid(1006), U.cap.id, 'draft'], FULL); // the site creates a draft first
+    await drop('cap', 1005);
+    await add('cap', 1006, 'draft');
+    await as('cap', "update pagewright.publications set status = 'published' where id = $1", [uuid(1006)]);
+    eq(await have('cap'), 5);
+  });
+  await test('free limit: unfinished drafts take no place, and cannot be published past the limit', async () => {
+    await drop('cap', 1006);
+    for (let n = 1010; n <= 1013; n++) await add('cap', n, 'draft');
+    await denied('cap', "update pagewright.publications set status = 'published' where owner = $1 and status = 'draft'", [U.cap.id], FULL); // several in one go
+    eq(await have('cap'), 4);
+    await as('cap', "update pagewright.publications set status = 'published' where id = $1", [uuid(1010)]);
+    await denied('cap', "update pagewright.publications set status = 'published' where id = $1", [uuid(1011)], FULL);
+    await as('cap', "update pagewright.publications set title = 'Renamed draft' where id = $1", [uuid(1011)]);
+    // Taking one down to make room does not let it come back up as a sixth.
+    await as('cap', "update pagewright.publications set status = 'draft' where id = $1", [uuid(1010)]);
+    await add('cap', 1014);
+    await denied('cap', "update pagewright.publications set status = 'published' where id = $1", [uuid(1010)], FULL);
+    eq(await have('cap'), 5);
+  });
+  await test('free limit: many rows in one request, and insert-or-update, do not slip past', async () => {
+    await drop('cap', 1014); await drop('cap', 1004); // three left
+    await denied('cap', "insert into pagewright.publications (id, owner, kind, title, page_count, status) select gen_random_uuid(), $1, 'book', 'Bulk', 1, 'published' from generate_series(1, 3)", [U.cap.id], FULL);
+    eq(await have('cap'), 3);
+    await as('cap', "insert into pagewright.publications (id, owner, kind, title, page_count, status) select gen_random_uuid(), $1, 'book', 'Bulk', 1, 'published' from generate_series(1, 2)", [U.cap.id]);
+    await denied('cap', `${addSql} on conflict (id) do update set status = excluded.status`, [uuid(1011), U.cap.id, 'published'], FULL);
+    eq(await have('cap'), 5);
+  });
+  await test('free limit: Starter, Pro and Team have none; after moving to Free everything stays and can be edited', async () => {
+    let n = 1100;
+    for (const plan of ['starter', 'pro', 'team']) { await setPlan('cap2', plan); for (let i = 0; i < 6; i++) await add('cap2', n++); }
+    eq(await have('cap2'), 18);
+    await setPlan('cap2', 'free');
+    const r = await as('cap2', "update pagewright.publications set title = 'Edited', status = 'published', allow_share = false where owner = $1", [U.cap2.id]);
+    eq(r.affectedRows, 18);
+    await addPage('cap2', uuid(1100), `${U.cap2.id}/${uuid(1100)}/p-0001.webp`);
+    await denied('cap2', addSql, [uuid(1200), U.cap2.id, 'draft'], FULL);
+    for (let i = 1100; i < 1113; i++) await drop('cap2', i); // five left: still full
+    await denied('cap2', addSql, [uuid(1200), U.cap2.id, 'draft'], FULL);
+    await drop('cap2', 1113);
+    await add('cap2', 1200);
+    eq(await have('cap2'), 5);
+  });
+  await test('free limit: a full Free account can still add to a team it edits, and learns nothing about others', async () => {
+    await setPlan('lockO', 'team');
+    const team = (await root_('select id from pagewright.teams where owner = $1', [U.lockO.id])).rows[0].id;
+    await root_("insert into pagewright.team_members (team_id, user_id, role) values ($1, $2, 'editor')", [team, U.cap.id]);
+    await makePub('cap', { id: uuid(1300), owner: U.lockO.id, team });
+    await denied('cap', addSql, [uuid(1301), U.cap.id, 'published'], FULL);
+    await denied('cap', addSql, [uuid(1301), U.cap2.id, 'published'], /row-level security/); // cap2 is full too: not said
+    await denied(null, addSql, [uuid(1301), U.cap.id, 'published'], /permission denied/);
+    await denied('cap', 'select pagewright.check_free_book_limit()', [], /permission denied|trigger functions/);
   });
 }
 

@@ -24,6 +24,10 @@ export const PLAN_FILE_MB = { free: 50, starter: 100, pro: 250, team: 250 };
 export const SERVER_MAX_FILE_MB = 250;
 export const fileLimitMb = (plan) => Math.min(PLAN_FILE_MB[plan] ?? PLAN_FILE_MB.free, SERVER_MAX_FILE_MB);
 
+// How many published publications a Free account holds at a time. The other plans have no limit.
+// supabase/migrations/0025_free_book_limit.sql holds the same number and enforces it: change both.
+export const FREE_BOOKS = 5;
+
 // Largest file accepted in local-only mode (it stays in this browser's storage).
 export const MAX_LOCAL_FILE_BYTES = 150 * 1024 * 1024;
 

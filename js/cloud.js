@@ -180,6 +180,16 @@ export async function getMyProfile() {
   return profile || loadProfile();
 }
 
+/** The profile as it is now: the plan can change in another tab. Null when it cannot be read; the known one is kept. */
+export async function reloadProfile() {
+  await init();
+  if (!session) return null;
+  const known = profile;
+  const fresh = await loadProfile().catch(() => null);
+  if (!fresh) profile = known;
+  return fresh;
+}
+
 export async function updateProfile({ handle, display_name, bio, socials }) {
   await init();
   if (socials?.website && socials.website !== profile?.socials?.website) await refuseBad(socials.website);
@@ -434,6 +444,16 @@ export async function listPubs({ q = '', category = '', owner = '', limit = 60 }
   if (error) throw error;
   // Covers of books for sale sit in the locked bucket and are signed.
   return withPrivateUrls(data.map(normalize));
+}
+
+/** How many published publications the signed-in account owns: what the Free limit counts (0025). */
+export async function myBookCount() {
+  await init();
+  if (!session) return 0;
+  const { count, error } = await client.from('publications').select('id', { count: 'exact' })
+    .eq('owner', session.user.id).eq('status', 'published').limit(1);
+  if (error) throw error;
+  return count || 0;
 }
 
 /** The signed-in user's books: their personal ones, or (teamId) the books of a team they belong to. */

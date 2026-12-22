@@ -2,7 +2,7 @@
 // Publications (views.me) and Collections render inside the same shell.
 import { esc, setTitle, formatDate, toast, $, $$ } from './ui.js';
 import { cloud, canEdit, teamRoles } from './data.js';
-import { fileLimitMb } from './config.js';
+import { fileLimitMb, FREE_BOOKS } from './config.js';
 import { TEAM, clampMembers, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers } from './plans.js';
 import * as skel from './skeleton.js';
 import { requireUser, planOf, planName, coverHtml, hasPro } from './views.js';
@@ -582,8 +582,12 @@ export async function plan(main, justPaid = false) {
   const host = dashShell(main, 'plan', user);
   const id = planOf(user);
   const c = await cloud();
-  const st = await c.billingStatus().catch(() => null);
+  const [st, books] = await Promise.all([
+    c.billingStatus().catch(() => null),
+    id === 'free' ? c.myBookCount().catch(() => null) : null,
+  ]);
   const rows = [
+    ['Publications', id !== 'free' ? 'Unlimited' : `Up to ${FREE_BOOKS} at a time${books === null ? '' : `, you have ${books}`}`],
     ['Largest file', `${fileLimitMb(id)} MB`],
     ['Your own video files', id === 'free' ? 'Not included' : 'Included'],
     ['Unlisted publications', id === 'free' ? 'Not included' : 'Included'],
@@ -601,7 +605,7 @@ export async function plan(main, justPaid = false) {
   else if (subscribed && st.cancel_at_period_end && st.current_period_end) line = `Cancelled. Your plan stays on until ${formatDate(st.current_period_end)}, then your account moves back to Free.`;
   else if (subscribed && st.current_period_end) line = `Renews on ${formatDate(st.current_period_end)}, billed every ${every}. Cancel any time under Manage billing. If you switch plans, the unused time on your old plan is credited to your account.`;
   else if (paid) line = 'This plan was set up for your account by Pagewright. Questions? Email reupd.business@gmail.com.';
-  else line = 'Publish and share as much as you like. Upgrade for video, unlisted and private publications, statistics and selling.';
+  else line = `Free holds ${FREE_BOOKS} publications at a time. Upgrade for as many as you like, plus video, unlisted and private publications, statistics and selling.`;
   const noBilling = st === null;
   // A Team paid by card: how many members it pays for (needs 0018; st.seats is missing before that).
   const teamSub = id === 'team' && subscribed && st.sub_plan === 'team' && Number.isInteger(st.seats);

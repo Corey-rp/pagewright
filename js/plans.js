@@ -11,7 +11,7 @@
 //         ships, delete `soon: true`: nothing else changes.
 // A value is true (included), false (not included) or text ("30 days", "Priority email").
 // Where a value is enforced is noted beside each row; keep it true to the database.
-import { fileLimitMb } from './config.js';
+import { fileLimitMb, FREE_BOOKS } from './config.js';
 
 const ALL = { free: true, starter: true, pro: true, team: true };
 const mb = (plan) => `${fileLimitMb(plan)} MB`;
@@ -20,8 +20,10 @@ export const PLAN_IDS = ['free', 'starter', 'pro', 'team'];
 
 export const PLAN_FEATURES = [
   { section: 'Publishing', rows: [
+    // 0025_free_book_limit.sql; js/views.js upload() and me()
+    { label: 'Publications at a time', free: String(FREE_BOOKS), starter: 'Unlimited', pro: 'Unlimited', team: 'Unlimited', card: (v) => (v === 'Unlimited' ? 'Unlimited publications' : `Up to ${v} PDF or photo books at a time`) },
     // js/media.js classify(); js/views.js upload()
-    { label: 'PDF and photo books', ...ALL, card: 'PDF and photo books' },
+    { label: 'PDF and photo books', ...ALL },
     // 0022_paid_features.sql: new videos need Starter; js/views.js addFiles()
     { label: 'Video pages and standalone video', free: false, starter: true, pro: true, team: true, card: 'Video pages and standalone video' },
     // js/embeds.js:26-33 (providers), js/reader.js embed pages
@@ -130,6 +132,16 @@ export const PLAN_FEATURES = [
     { label: 'Support', free: 'Help center', starter: 'Email', pro: 'Email', team: 'Priority email', card: (v) => (v === 'Priority email' ? 'Priority email support' : v === 'Email' ? 'Email support' : '') },
   ] },
 ];
+
+/**
+ * What a Free account reads when it has no place left (`n` published publications), or '' while it has.
+ * An account that moved to Free can hold more than the limit: those stay.
+ */
+export const bookLimitText = (n) => (n < FREE_BOOKS ? '' : n === FREE_BOOKS
+  ? `<strong>You have ${n} publications,</strong> the most on Free. Delete one, or move to Starter for no limit.`
+  : `<strong>You have ${n} publications, and Free holds ${FREE_BOOKS}.</strong> They all stay up. To add a new one, move to Starter, or delete some until you have fewer than ${FREE_BOOKS}.`);
+/** The same as a box with a button. */
+export const bookLimitHtml = (n) => (n < FREE_BOOKS ? '' : `<div class="upsell"><p>${bookLimitText(n)}</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>`);
 
 /** True when every plan has the same: the Compare table folds these rows away until asked. */
 export const isShared = (row) => PLAN_IDS.every((id) => row[id] === row.free);

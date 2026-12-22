@@ -18,8 +18,8 @@ import * as skel from './skeleton.js';
 import { trackEvent } from './analytics.js';
 import { dashShell } from './dashboard.js';
 import { openPromoDialog } from './promo.js';
-import { fileLimitMb } from './config.js';
-import { TEAM, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers, clampMembers, PLAN_FEATURES, planCardFeatures, isShared, isSoon } from './plans.js';
+import { fileLimitMb, FREE_BOOKS } from './config.js';
+import { TEAM, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers, clampMembers, PLAN_FEATURES, planCardFeatures, isShared, isSoon, bookLimitHtml, bookLimitText } from './plans.js';
 import { formatPrice, buyPublication } from './sales.js';
 import { VideoPlayer } from './player.js';
 import { parseEmbed, PROVIDERS, providerName, embedLabel, glyph } from './embeds.js';
@@ -255,7 +255,7 @@ const PRICING_FAQ = [
   ['Can I cancel or change plan?', 'Yes, any time, under Plan in your Dashboard. A cancelled plan stays on until the end of the period you paid for. If you switch, the unused time is credited to you. Added team members are charged for the rest of the period, and removed ones are credited.'],
   ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off.'],
   ['Unlisted, password or private?', '<strong>Unlisted:</strong> anyone with the link can read it.<br><strong>Password:</strong> readers need the link and your password.<br><strong>Private:</strong> only you can open it, signed in.<br>None of them show on the shelf, in search or on your profile.'],
-  ['What happens to my publications if I change plans?', 'They stay published, just as they are. After moving to a smaller plan, new ones must fit that plan.'],
+  ['What happens to my publications if I change plans?', `They stay published, just as they are. After moving to a smaller plan, new ones must fit that plan: on Free you can add one when you have fewer than ${FREE_BOOKS}.`],
 ];
 
 let yearlyBilling = false;
@@ -331,7 +331,7 @@ export async function pricing(main) {
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
       <div class="page-head__row">
-        <p>Publish as much as you like on Free. Upgrade for video, privacy, statistics and selling.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+        <p>Free holds ${FREE_BOOKS} publications at a time. Upgrade for as many as you like, plus video, privacy, statistics and selling.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
         <div class="billing">
           <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
         </div>
@@ -703,8 +703,33 @@ export async function upload(main) {
   const publishTeams = cloudMode ? (await teamRoles()).filter((r) => r.active && ['owner', 'editor'].includes(r.role)) : [];
   passOn = await canPassword().catch(() => false);
   const scopedTeam = publishTeams.find((r) => `team:${r.team_id}` === savedScope());
+  // A Free account that is full is told before it picks files. The plan may have changed in another
+  // tab, so it is read again first. When the count or the plan cannot be read, the form opens and
+  // the database decides (0025).
+  let books = 0;
+  if (cloudMode && planOf(user) === 'free') {
+    const c = await cloud();
+    books = await c.myBookCount().catch(() => 0);
+    if (bookLimitText(books)) {
+      const now = await c.reloadProfile();
+      if (now) user.profile = now;
+      if (!now || planOf(user) !== 'free') books = 0;
+    }
+  }
+  const full = bookLimitHtml(books);
   const bookPlan = () => ($('#pubto', main)?.value ? 'team' : planOf(user));
   const limitMb = Math.round(maxFileBytes(scopedTeam ? 'team' : planOf(user)) / 1024 / 1024);
+  if (!main.isConnected) return null; // the publisher moved on while this loaded
+  if (full && !publishTeams.length) {
+    main.innerHTML = `
+  <div class="wrap gate">
+    <p class="kicker">Publish</p>
+    <h1>Your Free plan is full.</h1>
+    <p>${bookLimitText(books)}</p>
+    <div class="gate__actions"><a class="btn btn--primary" href="#/pricing">Compare plans</a><a class="text-link" href="#/me">Your publications</a></div>
+  </div>`;
+    return null;
+  }
 
   main.innerHTML = `
   <div class="wrap">
@@ -715,6 +740,7 @@ export async function upload(main) {
         : 'Add PDFs, photos, videos and links and put the pages in order. Everything is prepared and stored in this browser.'}</p>
     </header>
     ${localNotice()}
+    ${full ? `<div class="book-limit" data-full${scopedTeam ? ' hidden' : ''}>${full}</div>` : ''}
     <form class="upload" novalidate>
       <div class="upload__files">${pagesEditorHtml(limitMb, !cloudMode || planOf(user) !== 'free' || publishTeams.length > 0)}</div>
       <div class="form">
@@ -768,6 +794,7 @@ export async function upload(main) {
   // A team book follows the team's plan, so the visibility choices follow the chosen target.
   $('#pubto', main)?.addEventListener('change', (e) => {
     $('[data-vis]', main).innerHTML = visibilityField('public', e.target.value ? { profile: { plan: 'team' } } : user);
+    if (full) { $('[data-full]', main).hidden = !!e.target.value; showError(''); }
     ed.showFound();
   });
   const onPagesChange = (e) => {
@@ -791,6 +818,10 @@ export async function upload(main) {
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     if (!title) { showError('Give the publication a title.'); titleEl.focus(); return; }
+    if (full && !data.get('team')) {
+      showError(`Free holds ${FREE_BOOKS} publications at a time, and you have no place left. Publish to your team, move to Starter, or delete some until you have fewer than ${FREE_BOOKS}.`);
+      return;
+    }
     if (cloudMode && !data.get('team') && planOf(user) === 'free' && pages.some((x) => x.type === 'video')) {
       showError('Your own video files come with Starter and above. Remove the video, or publish to your team.');
       return;
@@ -1684,6 +1715,7 @@ export async function me(main) {
       <p>Edit titles, descriptions and permissions, or delete what you no longer want public. <a href="#/u/${esc(user.profile?.handle || '')}">View your public profile</a>.</p>
       ${RANDOM_HANDLE_RE.test(user.profile?.handle || '') ? '<p class="username-prompt">Choose a username so people can find your profile. <a class="text-link" href="#/settings">Choose a username</a></p>' : ''}
     </header>
+    <div class="book-limit" data-used aria-live="polite"></div>
     <div class="mine" aria-live="polite" aria-busy="true">${skel.rows(3)}</div>`;
   const box = $('.mine', main);
   let pubs = [];
@@ -1731,7 +1763,15 @@ export async function me(main) {
         </form>
       </div>
     </li>`;
+  // Free holds a set number of published publications: say how many are used.
+  const used = $('[data-used]', main);
+  const drawUsed = () => {
+    if (!used || planOf(user) !== 'free') return;
+    const n = pubs.filter((p) => p.status !== 'draft').length;
+    used.innerHTML = bookLimitHtml(n) || (n ? `<p class="meta">${n} of ${FREE_BOOKS} publications used on Free. <a class="text-link" href="#/pricing">Compare plans</a></p>` : '');
+  };
   const draw = () => {
+    drawUsed();
     box.innerHTML = pubs.length ? `<ul class="mine__list">${pubs.map(row).join('')}</ul>`
       : `<div class="empty"><h2>Nothing published yet.</h2><p>${team && !mayEdit ? 'Books the team publishes appear here.' : '<a href="#/upload">Publish your first one</a>.'}</p></div>`;
   };
@@ -1927,8 +1967,8 @@ export async function settings(main) {
         <p class="kicker" id="plan-box-h">Your plan</p>
         <p class="plan-box__name"><span class="plan-badge plan-badge--${planOf({ profile: prof })}">${esc(planName({ profile: prof }))}</span></p>
         <p class="meta">${{
-          free: 'Publish and share as much as you like. Video files, unlisted books and reader statistics come with Starter; view counts, GIFs and selling come with Pro.',
-          starter: `Video files, unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
+          free: `Up to ${FREE_BOOKS} publications at a time. Starter has no limit and adds video files, unlisted books and reader statistics; view counts, GIFs and selling come with Pro.`,
+          starter: `Unlimited publications, video files, unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
           pro: `Private and unlisted publications, selling, full statistics, GIFs, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
           team: 'Everything in Pro, with a shared library and roles for up to 25 members.',
         }[planOf({ profile: prof })]}</p>

@@ -1,7 +1,7 @@
 // Content pages: Features, Use cases, Resources (guides) and the Help center.
 // Plain data plus small renderers; everything is written for Pagewright as it works today.
 import { esc, setTitle, icon, $, $$ } from './ui.js';
-import { fileLimitMb } from './config.js';
+import { fileLimitMb, FREE_BOOKS } from './config.js';
 
 // "up to 50 MB each" while every plan has the same limit, otherwise "up to 50 MB each on Free, 100 MB on Starter and 250 MB on Pro and Team".
 const fileLimitText = () => {
@@ -12,7 +12,7 @@ const fileLimitText = () => {
 const tag = (plan) => (plan ? ` <span class="tag-pro">${plan}</span>` : '');
 const cta = `<section class="content-cta">
   <h2>Put your next issue on the shelf.</h2>
-  <p>Publishing is free. Add a PDF or a stack of photos and share the link in a few minutes.</p>
+  <p>Start for free. Add a PDF or a stack of photos and share the link in a few minutes.</p>
   <div class="content-cta__btns"><a class="btn btn--primary" href="#/upload">Publish</a><a class="btn" href="#/pricing">See plans</a></div>
 </section>`;
 
@@ -131,7 +131,7 @@ const CASES = [
   {
     slug: 'schools', name: 'Schools and newsletters', img: 'images/hero-magazine-coffee.jpg', w: 2200, h: 1467, alt: 'An open magazine beside a cup of black coffee and white tulips on a pale table',
     lede: 'Newsletters, prospectuses and yearbooks families can read anywhere.',
-    points: ['Publishing is free on every plan, and families read without an app or account.', ['Unlisted newsletters for families only.', 'Starter'], 'Comments can be switched off per publication.', 'A collection for each school year.'],
+    points: ['Families read without an app or an account.', ['Unlisted newsletters for families only.', 'Starter'], 'Comments can be switched off per publication.', 'A collection for each school year.'],
     steps: ['Publish the newsletter PDF.', ['Choose Unlisted if it is for families only.', 'Starter'], 'Send the link in your usual email.'],
   },
   {
@@ -364,9 +364,10 @@ const HELP = [
   ]],
   ['account', 'Account and plans', [
     ['plan', 'Seeing your plan', 'Your plan shows in the account menu at the top right, in Profile settings and under Plan in your Dashboard.'],
+    ['how-many', 'How many publications can I have?', `Free holds up to ${FREE_BOOKS} publications at a time. Delete one and you can publish another. Starter, Pro and Team have no limit. Books you add to someone else's team do not use up your own places. If you move back to Free with more than ${FREE_BOOKS}, they all stay published and you can still edit them. You can add a new one when you have fewer than ${FREE_BOOKS}.`],
     ['upgrade', 'Upgrading', 'Open Pricing, choose Starter, Pro or Team, monthly or yearly, and pay by card through Stripe. Your plan switches on within a few seconds of paying. If you switch plans, the unused time on the old plan is credited to your account. The Plan page in your Dashboard shows what you are on and when it renews. Team costs $79 a month and includes 5 members. Each extra member is $15 a month, up to 25 members in total; yearly billing takes 10% off. Choose the number of members on the Team card. Need more than 25? Use Contact us on the Pricing page.'],
     ['team-members', 'Changing how many members a Team pays for', 'Open Plan in your Dashboard and use Change members. Adding members charges your card straight away, pro rata for the rest of the billing period, and the full price applies from the next renewal. Removing members credits the unused time to your account. You cannot go below the people already in your team plus pending invitations: remove people or cancel invitations first.'],
-    ['billing', 'Cancelling and changing your card', 'Open Plan in your Dashboard and choose Manage billing. Stripe\'s billing page lets you update your card, download invoices and cancel. After you cancel, your plan stays on until the end of the period you paid for, then your account moves back to Free. Your publications stay published.'],
+    ['billing', 'Cancelling and changing your card', 'Open Plan in your Dashboard and choose Manage billing. Stripe\'s billing page lets you update your card, download invoices and cancel. After you cancel, your plan stays on until the end of the period you paid for, then your account moves back to Free. Your publications stay published, also when you have more than Free holds.'],
     ['export-data', 'Exporting your data', 'Open Profile settings and choose Export my data. You get one JSON file with your profile, publications and their page lists and file links, comments, collections, purchases, sales and plan status. Links to private publications expire after about six hours.'],
     ['delete-account', 'Deleting your account', 'Open Profile settings, scroll to Delete your Pagewright account and type your username to confirm. It removes your profile, publications, files, comments, collections and branding, and cannot be undone. Cancel any plan under Manage billing first. If people have bought one of your publications, it cannot be deleted here: email reupd.business@gmail.com. Your sign-in is shared with other reupd services and stays. A connected Stripe seller account is not closed by this; close it in Stripe.'],
     ['password', 'Resetting your password', 'On the sign-in page choose Forgot password and follow the email. If the email does not arrive within a few minutes, check spam, then try a sign-in link instead.'],
@@ -437,6 +438,7 @@ const GO = {
   collections: ['Open Collections', '#/dashboard/collections'],
   links: ['Open your Dashboard', '#/dashboard'],
   plan: ['See your plan', '#/dashboard/plan'],
+  'how-many': ['Compare plans', '#/pricing'],
   upgrade: ['Compare plans', '#/pricing'],
   'team-members': ['Open Plan', '#/dashboard/plan'],
   billing: ['Open Plan', '#/dashboard/plan'],
