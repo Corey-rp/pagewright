@@ -178,7 +178,7 @@ if (account) {
 // Header menus. Each item: [icon, title, line, link, new?]. `true` last shows a New tag; take it off after a while.
 const MENUS = {
   product: {
-    cols: [{ title: 'Features', wide: true, items: [
+    cols: [{ title: 'What you can do', wide: true, items: [
       ['book', 'Flipbooks', 'Turn a PDF or photos into pages that turn', '#/features'],
       ['expand', 'Full screen reading', 'A clean reader with zoom and scroll mode', '#/features'],
       ['search', 'Search and read as text', 'Find a word in a PDF book, or read it plain', '#/help/pdf-text', true],
@@ -246,7 +246,7 @@ document.querySelector('[data-a11y-open]')?.addEventListener('click', (e) => {
   btn.click();
 });
 
-// Header dropdowns (Product, Use cases, Help): open on click or hover, close on Escape, outside click or navigation.
+// Header dropdowns (Features, Use cases, Help): open on click or hover, close on Escape, outside click or navigation.
 function closeDrops(except = null) {
   document.querySelectorAll('.nav-drop.is-open').forEach((d) => {
     if (d === except) return;
