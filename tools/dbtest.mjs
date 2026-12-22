@@ -806,6 +806,13 @@ async function main() {
     }
   });
 
+  await test('link clicks: still counted after an edit renumbers the pages', async () => {
+    const n = await clicksOf(L.pub);
+    await root_('update pagewright.pages set idx = idx * 5 + 300001 where publication_id = $1', [L.pub]);
+    await click(null, uuid(718), L.pub, 2, MAIL); eq(await clicksOf(L.pub), n + 1);
+    await click(null, uuid(718), L.pub, 1, MAIL); eq(await clicksOf(L.pub), n + 1, 'the link is not on page 1');
+  });
+
   await test('link clicks: a password book counts only with its key', async () => {
     await linked('lockO', L.lock, { visibility: 'password' });
     await as('lockO', 'select pagewright.set_book_password($1, $2)', [L.lock, 'link password']);

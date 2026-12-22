@@ -52,9 +52,13 @@ begin
        and (p.visibility <> 'password' or p.id = pagewright.unlocked_pub())
   ) then return; end if;
   -- Only links that are on that page now, so nobody can write their own text into the statistics.
+  -- A page's number is its place in the order: idx has gaps and high values after pages are edited.
   if not exists (
-    select 1 from pagewright.pages pg, jsonb_array_elements(pg.links) a
-     where pg.publication_id = record_click.pub_id and pg.idx = on_page - 1 and a ->> 'url' = link_url
+    select 1
+      from (select pg.links, row_number() over (order by pg.idx) as n
+              from pagewright.pages pg where pg.publication_id = record_click.pub_id) o,
+           jsonb_array_elements(o.links) a
+     where o.n = on_page and a ->> 'url' = link_url
   ) then return; end if;
   -- Caps, as for reading sessions: per visit, per publication and across the site.
   if (select count(*) from pagewright.link_clicks c where c.session_id = sid) >= 200
