@@ -132,6 +132,42 @@ const CASES = [
     points: ['Publishing is free on every plan, and families read without an app or account.', ['Unlisted newsletters for families only.', 'Starter'], 'Comments can be switched off per publication.', 'A collection for each school year.'],
     steps: ['Publish the newsletter PDF.', ['Choose Unlisted if it is for families only.', 'Starter'], 'Send the link in your usual email.'],
   },
+  {
+    slug: 'reports', name: 'Reports and proposals', img: 'images/cases/reports.jpg', w: 1400, h: 1050, alt: 'A printed page with a bar chart and a pie chart beside a red ring binder',
+    lede: 'Annual reports, proposals and pitch documents that people open instead of saving for later.',
+    points: ['One link that opens in the browser, with nothing to download first.', ['A password, so only your client can open it. No account needed.', 'Pro'], ['See which pages were read and where readers stopped.', 'Pro'], ['Your logo and colours in the reader.', 'Pro']],
+    steps: ['Export the report or slides as a PDF and publish it.', ['Choose Password or Private if it is confidential.', 'Pro'], 'Send the link. If a figure changes, swap the page and the link stays the same.'],
+  },
+  {
+    slug: 'ebooks', name: 'Ebooks and paid guides', img: 'images/cases/ebooks.jpg', w: 1400, h: 1050, alt: 'A tablet lying on a small round table beside a pale sofa',
+    lede: 'Give a book away to find readers, or sell it straight from its own page.',
+    points: [['Set a price and choose how many pages are free to preview.', 'Pro'], ['Payments go to your own Stripe account.', 'Pro'], 'Readers can search the words, or read them as plain text in a larger size.', 'Readers carry on from the page where they stopped.'],
+    steps: ['Export your book as a PDF with selectable text.', 'Publish it with a strong cover as page one.', ['Connect Stripe under Sales and set your price.', 'Pro']],
+  },
+  {
+    slug: 'events', name: 'Event programmes', img: 'images/cases/events.jpg', w: 1400, h: 1050, alt: 'A seated audience watching a speaker in a dim hall lit by strings of small lights',
+    lede: 'A programme for the conference, concert or fair that is already on every phone in the room.',
+    points: ['A QR code for tickets, posters and the front door.', 'Swap a page when the schedule changes, and the QR code still works.', ['Link sessions and sponsors to their own pages.', 'Starter'], ['See which sponsor links people opened.', 'Pro']],
+    steps: ['Publish the programme PDF.', 'Download the QR code and print it on tickets and signs.', 'Use Edit pages if a time or a speaker changes.'],
+  },
+  {
+    slug: 'handbooks', name: 'Handbooks and training', img: 'images/cases/handbooks.jpg', w: 1400, h: 1050, alt: 'Three people at a white table in a training session, with laptops open',
+    lede: 'Staff handbooks, course packs and manuals that people can find and search.',
+    points: ['Search inside the book for the one rule you need.', ['A password for staff or a class, with no accounts to manage.', 'Pro'], 'Add YouTube or Vimeo lessons as pages.', ['Edit together from a shared library.', 'Team']],
+    steps: ['Export the handbook as a PDF with bookmarks, so it gets a contents list.', ['Set a password and share it with your group.', 'Pro'], 'Replace pages when a policy changes. Everyone sees the new version.'],
+  },
+  {
+    slug: 'travel', name: 'Travel guides', img: 'images/cases/travel.jpg', w: 1400, h: 1050, alt: 'An atlas open at a world map, with a camera, a compass and banknotes around it',
+    lede: 'City guides, itineraries and tour brochures to page through before the trip and on the way.',
+    points: ['Full-page photos, with zoom for the maps.', ['Link hotels, tickets and map pins from the page.', 'Starter'], ['An unlisted itinerary for each group of travellers.', 'Starter'], 'A collection for each region or season.'],
+    steps: ['Publish your guide as a PDF, or as photos in order.', ['Draw links over the places people can book.', 'Starter'], 'Send the link with the booking, or embed it on your site.'],
+  },
+  {
+    slug: 'weddings', name: 'Weddings and photo albums', img: 'images/cases/weddings.jpg', w: 1400, h: 1050, pos: '88% 50%', alt: 'A wedding album open at its first photo, a couple in front of a tall doorway',
+    lede: 'An album the whole family can open, wherever they live.',
+    points: ['Drop in the photos and drag them into order.', ['Keep it to the family with a password.', 'Pro'], 'Guests can leave a comment, or pin a note to a photo.', ['Add a short film from the day.', 'Starter']],
+    steps: ['Choose your best photos and publish them as a book.', ['Choose Unlisted, or set a password with Pro.', 'Starter'], 'Send the link to guests, or print the QR code on the thank-you cards.'],
+  },
 ];
 
 // A use-case line is text, or [text, plan] for a paid feature, tagged like the Features page.
@@ -147,10 +183,10 @@ export function useCases(main, slug = null) {
       <header class="page-head content-head">
         <p class="kicker">Use cases</p>
         <h1>Made for things people page through.</h1>
-        <p>Magazines, catalogues, menus, portfolios, brochures and newsletters. Here is how people use Pagewright for each.</p>
+        <p>From magazines and menus to reports, ebooks and wedding albums. Choose one to see what helps and how to set it up.</p>
       </header>
       <ul class="cases">${CASES.map((x) => `<li><a class="case" href="#/use-cases/${x.slug}">
-        <img src="${x.img}" alt="" width="${x.w}" height="${x.h}" loading="lazy" decoding="async">
+        <img src="${x.img}" alt="" width="${x.w}" height="${x.h}"${x.pos ? ` style="object-position:${x.pos}"` : ''} loading="lazy" decoding="async">
         <span class="case__name">${x.name}</span>
         <span class="case__lede">${x.lede}</span></a></li>`).join('')}</ul>
       ${cta}
@@ -168,7 +204,7 @@ export function useCases(main, slug = null) {
           <p class="case-page__lede">${c.lede}</p>
           <a class="btn btn--primary" href="#/upload">Publish yours</a>
         </div>
-        <img src="${c.img}" alt="${esc(c.alt)}" width="${c.w}" height="${c.h}">
+        <img src="${c.img}" alt="${esc(c.alt)}" width="${c.w}" height="${c.h}"${c.pos ? ` style="object-position:${c.pos}"` : ''}>
       </header>
       <div class="case-page__cols">
         <section aria-labelledby="cp-why"><h2 id="cp-why">What helps</h2><ul class="ticks">${c.points.map((p) => `<li>${caseLine(p)}</li>`).join('')}</ul></section>
