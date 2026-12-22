@@ -21,8 +21,8 @@ export const PLAN_FEATURES = [
   { section: 'Publishing', rows: [
     // js/media.js classify(); js/views.js upload()
     { label: 'PDF and photo books', ...ALL, card: 'PDF and photo books' },
-    // js/media.js processVideo(); a lone video is kind "video" (js/views.js:20)
-    { label: 'Video pages and standalone video', ...ALL, card: 'Video pages and standalone video' },
+    // 0022_paid_features.sql: new videos need Starter; js/views.js addFiles()
+    { label: 'Video pages and standalone video', free: false, starter: true, pro: true, team: true, card: 'Video pages and standalone video' },
     // js/embeds.js:26-33 (providers), js/reader.js embed pages
     { label: 'Link pages: YouTube, Vimeo, Instagram, TikTok, X, Spotify, SoundCloud', ...ALL, card: 'Link pages for YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud' },
     // js/views.js editPages(), js/sorter.js
@@ -55,8 +55,8 @@ export const PLAN_FEATURES = [
     { label: 'QR code', ...ALL },
     // js/share.js:14-19
     { label: 'Social share buttons', ...ALL },
-    // js/gif.js; route and buttons not plan-gated (js/views.js:859, :1324)
-    { label: 'GIF maker', ...ALL, card: 'GIF maker for social posts' },
+    // js/gif.js gifMaker(): Pro and Team, checked in the browser, where GIFs are made
+    { label: 'GIF maker', free: false, starter: false, pro: true, team: true, card: 'GIF maker for social posts' },
     // js/views.js:1359 (Pro and Team only), js/promo.js:121
     { label: 'Promo kit: square and story images', free: false, starter: false, pro: true, team: true, card: 'Promo kit: share images for social posts' },
     // js/download.js; allow_download is an owner setting (js/cloud.js:425)
@@ -82,13 +82,14 @@ export const PLAN_FEATURES = [
     { label: 'Public profile with social links', ...ALL },
   ] },
   { section: 'Selling', rows: [
-    // js/dashboard.js sales, js/cloud.js setPrice, 0011_sales.sql:296-312: no plan check, any plan may sell
-    { label: 'Sell publications with Stripe', ...ALL, card: 'Sell publications through your own Stripe account' },
-    // supabase/functions/pw-checkout/index.ts:85, js/dashboard.js:638,669: same on every plan
-    { label: 'Pagewright fee on each sale', free: '5% + card fee', starter: '5% + card fee', pro: '5% + card fee', team: '5% + card fee' },
+    // js/dashboard.js sales, js/cloud.js setPrice, 0022_paid_features.sql: a new or changed price needs Pro or Team
+    { label: 'Sell publications with Stripe', free: false, starter: false, pro: true, team: true, card: 'Sell publications through your own Stripe account' },
+    // supabase/functions/pw-checkout/index.ts:85, js/dashboard.js sales()
+    { label: 'Pagewright fee on each sale', free: false, starter: false, pro: '5% + card fee', team: '5% + card fee' },
   ] },
   { section: 'Insights', rows: [
-    { label: 'Total views', ...ALL, card: 'View counts' },
+    // js/views.js hasPro(): shown to the publisher only, limited by the site
+    { label: 'View counts', free: false, starter: false, pro: true, team: true, card: 'View counts' },
     // 0008_stats.sql:123: free 0 days, starter 30, others 3650
     { label: 'Readers over time', free: false, starter: '30 days', pro: 'All time', team: 'All time', card: (v) => (v === '30 days' ? 'Reader statistics for the last 30 days' : 'Reader statistics, all time') },
     // 0008_stats.sql:130-131: avg pages and seconds from starter

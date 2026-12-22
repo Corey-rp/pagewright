@@ -155,7 +155,7 @@ ${tryHtml()}
       <p class="kicker">How it works</p>
       <h2 class="how__title" id="how-title">From files to page-turner.</h2>
       <ol class="steps">
-        <li><h3>Drop in your files</h3><p>PDFs, JPEG, PNG, WebP, GIF or AVIF photos, and MP4, WebM or MOV video. Mix them and put the pages in any order.</p></li>
+        <li><h3>Drop in your files</h3><p>PDFs, JPEG, PNG, WebP, GIF or AVIF photos, and MP4, WebM or MOV video${cloudMode ? ' from Starter up' : ''}. Mix them and put the pages in any order.</p></li>
         <li><h3>Pagewright sets the pages</h3><p>${cloudMode
           ? 'Pages are prepared in your browser, then published to the shelf under your name. Videos play right on the page.'
           : 'Every page is prepared in your browser and kept there. Videos play right on the page.'}</p></li>
@@ -239,6 +239,10 @@ const PLAN_NAMES = { free: 'Free', starter: 'Starter', pro: 'Pro', team: 'Team' 
 /** The signed-in user's plan id ('free' when unknown or signed out). */
 export const planOf = (user) => (PLAN_NAMES[user?.profile?.plan] ? user.profile.plan : 'free');
 export const planName = (user) => PLAN_NAMES[planOf(user)];
+/** Pro features (view counts, GIFs, selling). A team book follows the team's plan; without a backend everything is on. */
+export const hasPro = (user, teamId = null) => !cloudMode || !!teamId || ['pro', 'team'].includes(planOf(user));
+/** The team whose plan counts for `user`: none on their own books, where their own plan decides (a paused team is not paid). */
+const paidTeam = (p, user) => (p.owner === user?.id ? null : p.teamId);
 
 const money = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -249,7 +253,7 @@ const PRICING_FAQ = [
   ['Can I cancel or change plan?', 'Yes. Open Plan in your Dashboard and choose Manage billing to update your card, see invoices or cancel. A cancelled plan stays on until the end of the period you paid for. To move between plans, pick the other plan there and the unused time on the old one is credited to you. A Team can add or remove members from the Plan page: extra members are charged pro rata for the rest of the period, and removed ones are credited.'],
   ['How does yearly billing work?', 'You pay for twelve months at once and get 10% off. The monthly figure shown with yearly billing is that total divided by twelve.'],
   ['What is the difference between unlisted, password and private?', 'An unlisted publication stays off the shelf, search and your profile, but anyone with its link or embed can read it. With a password, readers need the link and the password you chose, and no account. A private one is locked: only you can open it, signed in, and its files are not reachable by link.'],
-  ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books and large files you already have stay as they are, but new ones must fit the new plan.'],
+  ['What happens to my publications if I change plans?', 'They stay published. If you move to a smaller plan, private books, videos, large files and books already for sale stay as they are, but new ones must fit the new plan.'],
 ];
 
 let yearlyBilling = false;
@@ -322,7 +326,7 @@ export async function pricing(main) {
       <p class="kicker">Pricing</p>
       <h1>Reading is free. <em>Publishing</em> is too.</h1>
       <div class="page-head__row">
-        <p>Start on Free and publish as much as you like. Starter, Pro and Team add privacy, statistics, clickable links and more.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
+        <p>Start on Free and publish as much as you like. Starter, Pro and Team add video, privacy, statistics, selling and more.${current ? ` You are on <strong>${PLAN_NAMES[current]}</strong>.` : ''}</p>
         <div class="billing">
           <label class="billing__switch"><input type="checkbox" data-yearly ${yearlyBilling ? 'checked' : ''}><span class="billing__track" aria-hidden="true"></span><span>Bill yearly <span class="billing__save">save 10%</span></span></label>
         </div>
@@ -467,14 +471,14 @@ export async function explore(main) {
 
 // ------------------------------------------------------------------ upload
 // Shared by Publish and Edit pages: the dropzone, "Add a link" and the page sorter.
-function pagesEditorHtml(limitMb) {
+function pagesEditorHtml(limitMb, video = true) {
   return `
         <label class="dropzone" for="file">
           <input id="file" name="file" type="file" multiple accept="${ACCEPT}">
           <span class="dropzone__body">
             ${icon('upload', 'dropzone__icon')}
             <strong>Drop files here</strong>
-            <span class="meta">or click to choose. PDF, JPEG, PNG, WebP, GIF, AVIF, MP4, WebM or MOV. Up to ${limitMb} MB per file.</span>
+            <span class="meta">or click to choose. PDF, JPEG, PNG, WebP, GIF${video ? ', AVIF, MP4, WebM or MOV' : ' or AVIF'}. Up to ${limitMb} MB per file.${video ? '' : ' Your own video files come with Starter.'}</span>
           </span>
         </label>
         <div class="add-link">
@@ -569,7 +573,7 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
   });
   count();
 
-  const addFileError = (msg) => { const li = document.createElement('li'); li.textContent = msg; fileErrs.append(li); };
+  const addFileError = (msg, more = '') => { const li = document.createElement('li'); li.textContent = msg; li.insertAdjacentHTML('beforeend', more); fileErrs.append(li); };
   const limitMb = Math.round(maxFileBytes / 1024 / 1024);
   const addFiles = (files) => {
     fileErrs.innerHTML = '';
@@ -579,6 +583,10 @@ function mountPagesEditor(root, { maxFileBytes, initial = [], isBusy = () => fal
         if (destroyed) return;
         try {
           const kind = classify(f).kind;
+          if (kind === 'video' && cloudMode && plan() === 'free') {
+            addFileError(`"${f.name}" is a video. Your own video files come with Starter and above. YouTube and Vimeo links work on every plan.`, ' <a href="#/pricing">Compare plans</a>');
+            continue;
+          }
           if (f.size > maxFileBytes && kind !== 'image' && (kind === 'video' || !cloudMode)) {
             addFileError(`"${f.name}" is ${(f.size / 1024 / 1024).toFixed(1)} MB. Files can be up to ${limitMb} MB each${kind === 'video' ? '. Trim the video or export it at a lower bitrate (for example 720p H.264 MP4)' : ''}.`);
             continue;
@@ -665,12 +673,12 @@ export async function upload(main) {
     <header class="page-head">
       <h1>Publish</h1>
       <p>${cloudMode
-        ? `Add PDFs, photos, videos and links, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>. Pages are prepared in your browser before upload.`
+        ? `Add PDFs, photos${planOf(user) !== 'free' || publishTeams.length ? ', videos' : ''} and links, put the pages in order, and publish as <a href="#/u/${esc(user.profile?.handle || '')}">${esc(user.profile?.display_name || user.email)}</a>. Pages are prepared in your browser before upload.`
         : 'Add PDFs, photos, videos and links and put the pages in order. Everything is prepared and stored in this browser.'}</p>
     </header>
     ${localNotice()}
     <form class="upload" novalidate>
-      <div class="upload__files">${pagesEditorHtml(limitMb)}</div>
+      <div class="upload__files">${pagesEditorHtml(limitMb, !cloudMode || planOf(user) !== 'free' || publishTeams.length > 0)}</div>
       <div class="form">
         <fieldset class="field kind-choice" hidden>
           <legend>Publish as</legend>
@@ -746,6 +754,10 @@ export async function upload(main) {
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     if (!title) { showError('Give the publication a title.'); titleEl.focus(); return; }
+    if (cloudMode && !data.get('team') && planOf(user) === 'free' && pages.some((x) => x.type === 'video')) {
+      showError('Your own video files come with Starter and above. Remove the video, or publish to your team.');
+      return;
+    }
     const passBad = passProblem(data, '');
     if (passBad) { showError(passBad); $('[name="bookPassword"]', form)?.focus(); return; }
     const kind = pages.length === 1 && pages[0].type === 'video' && data.get('kind') === 'video' ? 'video' : 'book';
@@ -843,7 +855,7 @@ export async function editPages(main, id) {
       <p class="meta" role="status" data-import-note hidden></p>
     </section>` : ''}
     <form class="upload upload--edit" novalidate>
-      <div class="upload__files">${pagesEditorHtml(limitMb)}</div>
+      <div class="upload__files">${pagesEditorHtml(limitMb, !cloudMode || !!paidTeam(p, user) || planOf(user) !== 'free')}</div>
       <div class="form edit-bar">
         <p class="form-error" role="alert" hidden></p>
         <div class="progress" hidden>
@@ -858,7 +870,7 @@ export async function editPages(main, id) {
   const errEl = $('.form-error', main);
   const prog = $('.progress', main);
   let busy = false;
-  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy, plan: () => (p.teamId ? 'team' : user?.profile?.plan || 'free') });
+  const ed = mountPagesEditor(main, { maxFileBytes, initial, isBusy: () => busy, plan: () => (paidTeam(p, user) ? 'team' : user?.profile?.plan || 'free') });
   $('[data-import]', main)?.addEventListener('click', async (e) => {
     if (busy) return;
     const btn = e.currentTarget;
@@ -955,7 +967,8 @@ export async function doc(main, id, paid = false) {
       <div class="doc__socials" data-socials></div>
       <dl class="doc__facts">
         <div><dt>${isVideo ? 'Type' : 'Pages'}</dt><dd>${isVideo ? 'Video' : (p.pages || '-')}</dd></div>
-        <div><dt>${p.source === 'cloud' ? 'Views' : 'Views here'}</dt><dd>${Number(viewCount(p) || 0).toLocaleString()}</dd></div>
+        ${p.source !== 'cloud' ? `<div><dt>Views here</dt><dd>${Number(viewCount(p) || 0).toLocaleString()}</dd></div>`
+          : !canManage ? '' : `<div><dt>Views</dt><dd>${hasPro(user, paidTeam(p, user)) ? Number(viewCount(p) || 0).toLocaleString() : '<a href="#/pricing">With Pro</a>'}</dd></div>`}
         <div><dt>Format</dt><dd>${format}</dd></div>
         ${p.price != null ? `<div><dt>Price</dt><dd>${esc(priceLabel)}</dd></div>` : ''}
       </dl>
@@ -967,7 +980,7 @@ export async function doc(main, id, paid = false) {
         ${canDownload(p, user) ? `<button class="btn" type="button" data-download>${icon('download')}Download</button>` : ''}
         ${p.source === 'cloud' && canManage ? `<a class="btn" href="#/me"${p.teamId ? ` data-scope-to="team:${esc(p.teamId)}"` : ''}>Edit</a>` : ''}
         ${canManage && p.format === 'media' && !isVideo ? `<a class="btn" href="#/edit/${esc(p.id)}" data-edit-pages>Edit pages</a>` : ''}
-        ${isOwner && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF</a>` : ''}
+        ${isOwner && !isVideo && p.source !== 'sample' && p.status !== 'draft' ? `<a class="btn" href="#/gif/${esc(p.id)}">${icon('image')}Make a GIF${hasPro(user, paidTeam(p, user)) ? '' : ' <span class="tag-pro">Pro</span>'}</a>` : ''}
         ${mayDelete ? `<button class="btn btn--danger" type="button" data-delete>${icon('trash')}Delete</button>` : ''}
       </div>
       ${forSale && p.purchased ? '<p class="doc__note doc__note--owned">You own this publication. Find it any time under Purchases in your account menu.</p>' : ''}
@@ -1540,20 +1553,22 @@ export async function me(main) {
   let pubs = [];
   try { pubs = await c.myPubs(team?.team_id); } catch (err) { box.setAttribute('aria-busy', 'false'); box.innerHTML = `<p class="notice">Could not load your publications. ${esc(err.message)}</p>`; return null; }
   box.setAttribute('aria-busy', 'false');
+  const pro = hasPro(user, team?.team_id);
+  const proTag = pro ? '' : ' <span class="tag-pro">Pro</span>';
   const row = (p) => `
     <li class="mine__item" data-id="${esc(p.id)}">
       <a class="mine__cover" href="#/doc/${esc(p.id)}" tabindex="-1" aria-hidden="true">${coverHtml(p)}</a>
       <div class="mine__body">
         <p class="kicker">${esc(p.category)}${p.status === 'draft' ? ' / Draft' : VIS_LABEL[p.visibility] ? ` / ${VIS_LABEL[p.visibility]}` : ''}</p>
         <h2><a href="#/doc/${esc(p.id)}">${esc(p.title)}</a></h2>
-        <p class="meta">${esc(p.kind === "video" ? "Video" : `${p.pages} ${p.pages === 1 ? "page" : "pages"}`)}, ${Number(p.views).toLocaleString()} ${Number(p.views) === 1 ? "view" : "views"}, ${esc(formatDate(p.date))}</p>
+        <p class="meta">${esc(p.kind === "video" ? "Video" : `${p.pages} ${p.pages === 1 ? "page" : "pages"}`)}, ${pro ? `${Number(p.views).toLocaleString()} ${Number(p.views) === 1 ? "view" : "views"}, ` : ''}${esc(formatDate(p.date))}</p>
         <div class="mine__actions">
           ${mayEdit ? '<button class="btn btn--small" type="button" data-edit aria-expanded="false">Edit</button>' : ''}
           ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/edit/${esc(p.id)}">Edit pages</a>` : ''}
           ${mayEdit && p.kind !== 'video' ? `<a class="btn btn--small" href="#/dashboard/links/${esc(p.id)}">Links</a>` : ''}
           <a class="btn btn--small" href="#/dashboard/stats/${esc(p.id)}">Statistics</a>
-          ${p.status !== 'draft' ? '<button class="btn btn--small" type="button" data-promo>Promo kit</button>' : ''}
-          ${p.status !== 'draft' && p.kind !== 'video' ? `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF</a>` : ''}
+          ${p.status !== 'draft' ? `<button class="btn btn--small" type="button" data-promo>Promo kit${proTag}</button>` : ''}
+          ${p.status !== 'draft' && p.kind !== 'video' ? `<a class="btn btn--small" href="#/gif/${esc(p.id)}">Make a GIF${proTag}</a>` : ''}
           ${!team && ownedTeam && p.price == null && !p.teamId ? '<button class="btn btn--small" type="button" data-to-team>Move to team</button>' : ''}
           ${team && teamRole === 'owner' ? '<button class="btn btn--small" type="button" data-out-team>Move out of team</button>' : ''}
           ${!team || teamRole === 'owner' || (teamRole === 'editor' && p.createdBy === user.id) ? `<button class="btn btn--small btn--danger" type="button" data-del>${icon('trash')}Delete</button>` : ''}
@@ -1769,9 +1784,9 @@ export async function settings(main) {
         <p class="kicker" id="plan-box-h">Your plan</p>
         <p class="plan-box__name"><span class="plan-badge plan-badge--${planOf({ profile: prof })}">${esc(planName({ profile: prof }))}</span></p>
         <p class="meta">${{
-          free: 'Publish and share as much as you like, with a view count for each publication. Unlisted and private publications and reader statistics come with paid plans.',
-          starter: `Unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
-          pro: `Private and unlisted publications, full statistics, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
+          free: 'Publish and share as much as you like. Video files, unlisted books and reader statistics come with Starter; view counts, GIFs and selling come with Pro.',
+          starter: `Video files, unlisted publications, clickable links, 30 days of statistics and files up to ${fileLimitMb('starter')} MB.`,
+          pro: `Private and unlisted publications, selling, full statistics, GIFs, the promo kit and files up to ${fileLimitMb('pro')} MB.`,
           team: 'Everything in Pro, with a shared library and roles for up to 25 members.',
         }[planOf({ profile: prof })]}</p>
       </div>

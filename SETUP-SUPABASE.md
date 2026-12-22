@@ -286,6 +286,10 @@ Run `supabase/migrations/0021_link_clicks.sql` in the SQL Editor, after 0020. It
 
 Until it has run, the Link clicks section is not shown and everything else works as before.
 
+## Paid features (0022)
+
+Run `supabase/migrations/0022_paid_features.sql` in the SQL Editor, after 0021. It is safe to run again and changes no data. From then on the database refuses a new or changed price unless the publisher is on Pro or Team, and refuses new uploaded videos on Free. Books already for sale keep selling, and published videos keep playing. View counts and the GIF maker are limited by the site, not by the database.
+
 ## Limits on the free plan
 
 - **50 MB per file.** Pagewright checks this before uploading and explains what to do if a video is too big (trim it, or export it as 720p H.264 MP4). Photos and PDF pages are resized in the browser, so they are much smaller. The limit is `SERVER_MAX_FILE_MB` in `js/config.js` and `file_size_limit` in the migrations. See Raising upload limits below.

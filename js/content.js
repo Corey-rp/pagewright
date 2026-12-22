@@ -22,7 +22,8 @@ const FEATURE_GROUPS = [
     id: 'publish', title: 'Publish from what you already have', img: 'images/open-book-chair.jpg', w: 1400, h: 2100,
     alt: 'A photo book lying open on an upholstered chair',
     items: [
-      ['PDFs, photos and video', 'Drop in a PDF, a folder of photos or a short video. Pages are prepared in your browser, so big files never wait on a server to convert.'],
+      ['PDFs and photos', 'Drop in a PDF or a folder of photos. Pages are prepared in your browser, so big files never wait on a server to convert.'],
+      ['Your own video', 'Put a short video on a page of the book, or publish it by itself with its own player.', 'Starter'],
       ['Link pages', 'Add a YouTube, Vimeo, Instagram, TikTok, X, Spotify or SoundCloud link as its own page, playable inside the book.'],
       ['Reorder and replace', 'Drag pages into a new order, add more or remove some after publishing. Readers keep the same link.'],
       ['Clickable links', 'Draw a box over part of a page and send readers to your shop, a booking page or another page of the book. Links already in your PDF come along.', 'Starter'],
@@ -45,6 +46,7 @@ const FEATURE_GROUPS = [
       ['Links and embeds', 'A link for every publication and an embed code for your own website, both free.'],
       ['Downloads', 'Let readers save a PDF of the book or the original file, or switch downloads off.'],
       ['Promo kit', 'Square and story images made from your cover, ready for social posts.', 'Pro'],
+      ['GIF maker', 'An animated GIF of your pages turning, made in your browser for social posts.', 'Pro'],
       ['Collections', 'Group publications into shelves on your profile, such as issues, seasons or clients.'],
     ],
   },
@@ -60,7 +62,7 @@ const FEATURE_GROUPS = [
   {
     id: 'stats', title: 'See what gets read',
     items: [
-      ['Views', 'A running count for every publication, on every plan.'],
+      ['Views', 'A running count of how often each publication is opened, shown only to you.', 'Pro'],
       ['Readers over time', 'Readers per day, how many pages they read and how long they stay.', 'Starter'],
       ['Every page', 'Readers on each page and the page where they stop, so you know what holds attention.', 'Pro'],
       ['Link clicks', 'How many readers opened each link in your pages, such as a product in a catalogue.', 'Pro'],
@@ -121,7 +123,7 @@ const CASES = [
   {
     slug: 'property', name: 'Property brochures', img: 'images/samples/t1.jpg', w: 1200, h: 674, alt: 'Colourful houses along the shore of a coastal town, from the Saltwater Towns sample magazine',
     lede: 'Brochures for homes and developments that buyers can open from any listing.',
-    points: ['One link per property for listings, emails and QR codes.', ['Link floor plans and booking forms from the page.', 'Starter'], ['Unlisted brochures for off-market homes.', 'Starter'], 'See how many people opened each brochure.'],
+    points: ['One link per property for listings, emails and QR codes.', ['Link floor plans and booking forms from the page.', 'Starter'], ['Unlisted brochures for off-market homes.', 'Starter'], ['See how many people opened each brochure.', 'Pro']],
     steps: ['Publish the brochure PDF.', ['Draw links to the viewing booking page.', 'Starter'], 'Add the link to the listing and the window card.'],
   },
   {
@@ -216,7 +218,7 @@ const GUIDES = [
     body: [
       ['p', 'The Statistics page in your dashboard shows how people read, not only how many opened a link.'],
       ['h', 'Views and readers'],
-      ['p', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits are never counted.'],
+      ['p', 'View counts come with Pro and Team. A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits are never counted.'],
       ['h', 'Pages read and time'],
       ['p', 'Pages per reader and time per reader are averages over the period you choose. A short time with many pages often means people are skimming for something specific.'],
       ['h', 'Where readers stop'],
@@ -280,8 +282,8 @@ export function resources(main, slug = null) {
 const HELP = [
   ['start', 'Getting started', [
     ['create-account', 'Creating an account', 'Choose Sign in at the top of any page, then Create an account. Use your email and a password, or ask for a sign-in link by email. Reading never needs an account; publishing and commenting do.'],
-    ['first-publication', 'Publishing your first book', 'Choose Publish, add a PDF, photos, a video or a link, and put the pages in order. Give it a title and category, choose who can see it, then Publish. Pages are prepared in your browser before they upload, so keep the tab open until it finishes.'],
-    ['file-types', 'Which files can I use?', 'PDF files, JPEG, PNG, WebP, GIF and AVIF photos, MP4, WebM and MOV videos, and links from YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud. HEIC photos are not supported yet: convert them to JPEG first.'],
+    ['first-publication', 'Publishing your first book', 'Choose Publish, add a PDF, photos or a link (or your own video, from Starter up), and put the pages in order. Give it a title and category, choose who can see it, then Publish. Pages are prepared in your browser before they upload, so keep the tab open until it finishes.'],
+    ['file-types', 'Which files can I use?', 'PDF files, JPEG, PNG, WebP, GIF and AVIF photos, and links from YouTube, Vimeo, Instagram, TikTok, X, Spotify and SoundCloud. Starter, Pro and Team can also upload MP4, WebM and MOV videos. HEIC photos are not supported yet: convert them to JPEG first.'],
     ['username', 'Choosing your username', 'Your username sets your profile address. Change it in Profile settings. Old profile links stop working when you change it, so update any you have shared.'],
   ]],
   ['publishing', 'Publishing and editing', [
@@ -295,7 +297,7 @@ const HELP = [
     ['share-link', 'Sharing a link', 'Every publication page has a Share section with its link and buttons for common networks. Public publications show their own cover, title and description when the link is posted. To share a particular page, open the book at that page and copy the address from your browser.'],
     ['embed', 'Embedding on your website', 'Copy the embed code from the Share section and paste it into your site as HTML. The embed is a full reader that adjusts to its width.'],
     ['downloads', 'Letting readers download', 'Allow download in the publication settings lets readers save a PDF of the book, and the original file when it is one PDF or one video. You can always download your own.'],
-    ['gif', 'Making a GIF of your pages', 'Choose Make a GIF on your publication page or next to it in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
+    ['gif', 'Making a GIF of your pages', 'The GIF maker comes with Pro and Team. Choose Make a GIF on your publication page or next to it in your Dashboard. Pick the pages (up to 20), a width, how long each page shows and a page turn or crossfade, then Make GIF and Download. It is made in your browser; 480 px keeps it small enough for most social posts.'],
     ['promo-kit', 'Using the promo kit', 'On Pro or Team, choose Promo kit next to a publication in your Dashboard. Download the square image for feeds or the tall one for stories, and add the publication link to your post.'],
     ['branding', 'Branding your reader', 'On Pro or Team, open Branding in your Dashboard. Add your logo, pick an accent colour for the reader, hide the Pagewright mark and choose your own back cover with a short line of text and an https link. Changes apply to all your publications and embeds as soon as you save. If you move to a lower plan your settings are kept but readers see the standard reader again.'],
   ]],
@@ -309,7 +311,7 @@ const HELP = [
   ]],
   ['stats', 'Statistics', [
     ['what-counts', 'What counts as a view or a reader?', 'A view is counted when someone opens a publication, once per browser session. A reader is a visit that turned to at least one page. Your own visits and private publications are not counted.'],
-    ['plans-stats', 'Which statistics come with my plan?', 'Every plan shows view counts. Starter adds readers over the last 30 days, pages per reader and time per reader. Pro and Team add all-time history, readers on each page, where readers stop and clicks on each link. On Starter, Pro and Team, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
+    ['plans-stats', 'Which statistics come with my plan?', 'Free has no statistics. Starter shows readers over the last 30 days, pages per reader and time per reader. Pro and Team add view counts, all-time history, readers on each page, where readers stop and clicks on each link. On Starter, Pro and Team, Download CSV on the Statistics page saves what you see for the period you chose as a spreadsheet file.'],
     ['link-clicks', 'Counting clicks on your links', 'Open Statistics and choose a publication. Link clicks lists each web or email link with its page, how many readers opened it, and what share of that page\'s readers that is. A reader who clicks the same link twice in one visit counts once. Links that jump to another page of the book are not counted, and neither are your own visits. You see totals only, never which person clicked. Comes with Pro and Team.'],
     ['privacy-stats', 'Do statistics track readers?', 'No. Statistics store which pages were shown during a visit, which of the book\'s links were opened and how long it lasted. No account, IP address or browser details are kept with them.'],
   ]],
@@ -336,7 +338,7 @@ const HELP = [
     ['team-leave', 'Leaving, removing and downgrading', 'A member can leave from Dashboard, Team, and the owner can remove anyone. They lose access at once; books they added stay with the team. If the owner leaves the Team plan, the team is paused: members cannot see the books or the team page, the owner keeps every book, and everything returns if the Team plan comes back. Dissolving the team turns its books back into the owner\'s personal books. An owner with other members cannot delete their account until the team is empty or dissolved.'],
   ]],
   ['sales', 'Selling and buying', [
-    ['sell', 'Selling a publication', 'Open Dashboard, Sales and connect a Stripe account. Then set a price and how many pages are free to preview, and Save. Readers pay once by card and can read the whole publication on any device. The publication must be public to sell it.'],
+    ['sell', 'Selling a publication', 'Selling comes with Pro and Team. Open Dashboard, Sales and connect a Stripe account. Then set a price and how many pages are free to preview, and Save. Readers pay once by card and can read the whole publication on any device. The publication must be public to sell it. If you move to a smaller plan, books already for sale keep selling, but you cannot set or change prices.'],
     ['payouts', 'Getting paid', 'Payments go to your own Stripe account, which pays out to your bank on Stripe\'s schedule. Pagewright keeps 5% of each sale plus the card processing fee (about 2.9% + 30c), so the rest is yours. Open your Stripe dashboard from Dashboard, Sales.'],
     ['buy', 'Buying a publication', 'Open a publication with a price, read the free pages, then choose Buy. You need a free account so the publication stays yours. After paying you come back to the publication, unlocked. Find everything you bought under Purchases in your account menu.'],
     ['refunds', 'Refunds', 'Email reupd.business@gmail.com to ask for a refund. A full refund, or a card dispute, takes the reader\'s access back. Publications that people have bought cannot be deleted, made private or turned back into drafts, so buyers keep what they paid for.'],
@@ -591,7 +593,7 @@ const LEGAL_PAGES = {
       ['h', 'Using the site'],
       ['p', 'Do not try to get around the paywall, other people\'s privacy settings or our limits, overload or attack the service, or scrape it in bulk. Reading, sharing links and embedding publications the way the site offers is welcome.'],
       ['h', 'Selling publications'],
-      ['p', 'Publishers can sell a public publication for a one-time price, with some pages free to preview. Payments are processed by Stripe. Payment processing services for publishers on Pagewright are provided by Stripe and are subject to the <a href="https://stripe.com/connect-account/legal" rel="noopener">Stripe Connected Account Agreement</a>, which includes the <a href="https://stripe.com/legal" rel="noopener">Stripe Terms of Service</a> (together, the "Stripe Services Agreement"). By selling on Pagewright you agree to be bound by the Stripe Services Agreement, as Stripe may change it from time to time. As a condition of Pagewright enabling payment processing through Stripe, you agree to give us accurate and complete information about you and your business, and you authorize us to share it and transaction information related to your use of the payment processing services provided by Stripe.'],
+      ['p', 'Publishers on the Pro and Team plans can sell a public publication for a one-time price, with some pages free to preview. Payments are processed by Stripe. Payment processing services for publishers on Pagewright are provided by Stripe and are subject to the <a href="https://stripe.com/connect-account/legal" rel="noopener">Stripe Connected Account Agreement</a>, which includes the <a href="https://stripe.com/legal" rel="noopener">Stripe Terms of Service</a> (together, the "Stripe Services Agreement"). By selling on Pagewright you agree to be bound by the Stripe Services Agreement, as Stripe may change it from time to time. As a condition of Pagewright enabling payment processing through Stripe, you agree to give us accurate and complete information about you and your business, and you authorize us to share it and transaction information related to your use of the payment processing services provided by Stripe.'],
       ['p', 'For each sale Pagewright keeps a fee of 5% of the price plus the card processing fee (about 2.9% + 30 cents); the rest goes to your Stripe account and is paid out on Stripe\'s schedule. We will tell you before these fees change. You are responsible for your publication\'s content, for describing it honestly, and for any taxes on your income from sales.'],
       ['p', 'Buyers keep what they paid for: once a publication has been bought, it cannot be deleted, made private or unpublished, and it stays readable to its buyers. If we have to remove a sold publication because it breaks these terms, buyers may be refunded, and the refund comes out of the publisher\'s share.'],
       ['h', 'Buying publications'],

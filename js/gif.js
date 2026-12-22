@@ -4,7 +4,7 @@
 // frame are written as transparent, which keeps the file small.
 import { esc, icon, setTitle, toast, formatBytes, prefersReducedMotion, $ } from './ui.js';
 import { cloudMode, getPub, getUser, getPages, getPdfSource } from './data.js';
-import { requireUser, notFound } from './views.js';
+import { requireUser, notFound, hasPro } from './views.js';
 import * as skel from './skeleton.js';
 import { dashShell } from './dashboard.js';
 import { openPdf, renderPage } from './pdf.js';
@@ -167,6 +167,11 @@ export async function gifMaker(main, id) {
       <h1>Make a GIF</h1>`;
   if (!isOwner) { host.innerHTML = `${head}</header><p class="notice">You can make GIFs of your own publications. <a href="#/doc/${esc(pub.id)}">Back to the publication</a></p>`; return null; }
   if (pub.kind === 'video') { host.innerHTML = `${head}</header><p class="notice">GIFs are made from pages, and this is a video.</p>`; return null; }
+  if (user && !hasPro(user)) {
+    host.innerHTML = `${head}<p>An animated GIF of your pages, ready for social posts.</p></header>
+      <div class="upsell"><p><strong>The GIF maker</strong> comes with Pro.</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>`;
+    return null;
+  }
   if (!main.isConnected) return null;
   setTitle(`GIF: ${pub.title}`);
 

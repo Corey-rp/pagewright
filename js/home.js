@@ -23,7 +23,7 @@ export const stageHtml = () => `
     <div class="stage__world" aria-hidden="true">${BOOKS.map((b, i) => `<div class="stage__bg" data-bg="${b.id}"><img src="${src(b, 1)}" alt="" width="900" height="1200" decoding="async"${i ? ' fetchpriority="low"' : ''}></div>`).join('')}</div>
     <div class="stage__in">
       <h1 class="stage__title" id="hero-title">Print that turns <em>its own</em> pages.</h1>
-      <p class="stage__lede">Drop in a PDF, photos or a short video. <span>Pagewright sets it as a flipbook with a real page curl, ready to read, share and embed.</span></p>
+      <p class="stage__lede">Drop in a PDF or a stack of photos. <span>Pagewright sets it as a flipbook with a real page curl, ready to read, share and embed.</span></p>
       <div class="stage__actions">
         <a class="btn btn--primary" href="#/upload">Publish</a>
         <a class="text-link" href="#/explore">Browse the shelf</a>

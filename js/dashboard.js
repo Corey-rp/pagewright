@@ -5,7 +5,7 @@ import { cloud, canEdit, teamRoles } from './data.js';
 import { fileLimitMb } from './config.js';
 import { TEAM, clampMembers, dollars, teamTotalText, membersStepperHtml, bindMembersSteppers } from './plans.js';
 import * as skel from './skeleton.js';
-import { requireUser, planOf, planName, coverHtml } from './views.js';
+import { requireUser, planOf, planName, coverHtml, hasPro } from './views.js';
 import { formatPrice, CURRENCIES } from './sales.js';
 import { makeLogo, MediaError } from './media.js';
 import { toCsv, downloadCsv } from './csv.js';
@@ -206,7 +206,7 @@ function linkClicks(clicks, data, mayEdit) {
       </section>`;
 }
 
-function statsRows({ pub, pubs, data, range, clicks }) {
+function statsRows({ pub, pubs, data, range, clicks, pro }) {
   const rows = [
     ['Pagewright statistics'],
     ['Scope', pub ? pub.title : 'All publications'],
@@ -215,10 +215,10 @@ function statsRows({ pub, pubs, data, range, clicks }) {
     ['Pages per reader', Number(data.avg_pages) || 0],
     ['Seconds per reader', Number(data.avg_seconds) || 0],
     [],
-    ['Publication', 'Views, all time', 'Readers in period', 'Pages per reader'],
+    ['Publication', ...(pro ? ['Views, all time'] : []), 'Readers in period', 'Pages per reader'],
     ...(pub ? [pub] : pubs).map((p) => {
       const r = (data.by_pub || []).find((x) => x.id === p.id);
-      return [p.title || 'Untitled', Number(p.views) || 0, Number(r?.readers) || 0, Number(r?.avg_pages) || 0];
+      return [p.title || 'Untitled', ...(pro ? [Number(p.views) || 0] : []), Number(r?.readers) || 0, Number(r?.avg_pages) || 0];
     }),
     [],
     ['Date (UTC)', 'Readers'],
@@ -285,6 +285,7 @@ export async function stats(main, pubId = null) {
   const plan = team ? 'team' : planOf(user);
   const maxDays = plan === 'free' ? 0 : plan === 'starter' ? 30 : 3650;
   const range = Math.min(statsRange, Math.max(maxDays, 7));
+  const pro = hasPro(user, team?.team_id); // view counts
   host.innerHTML = skel.dash('stats');
 
   let pubs = [];
@@ -305,7 +306,7 @@ export async function stats(main, pubId = null) {
   setTitle(pub ? `${pub.title}: statistics` : team ? `${team.name}: statistics` : 'Statistics');
   const totalViews = (pub ? [pub] : pubs).reduce((s, p) => s + (Number(p.views) || 0), 0);
   const tiles = [
-    ['Views, all time', fmt(totalViews)],
+    ...(pro ? [['Views, all time', fmt(totalViews)]] : []),
     ...(data ? [
       ['Readers', fmt(data.readers)],
       ['Pages read per reader', data.avg_pages ? String(data.avg_pages) : '-'],
@@ -330,12 +331,12 @@ export async function stats(main, pubId = null) {
       <p>${data ? `Readers are visits to the reader that turned to at least one page. ${team ? 'Visits by people in the team are not counted.' : 'Your own visits are not counted.'}` : 'Your publications are counted as people read them.'}</p>
     </header>
     ${rangeBar}
-    <dl class="tiles">${tiles.map(([k, v]) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${tiles.length ? `<dl class="tiles">${tiles.map(([k, v]) => `<div class="tile"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
     ${data ? `
       <section class="dash__section" aria-labelledby="h-days">
         <h2 id="h-days">Readers ${days.length !== data.days ? 'per week' : 'per day'}</h2>
         ${barChart(days, { title: 'Readers over time', axisLabel: days.length !== data.days ? 'Week' : 'Day' })}
-      </section>` : upsell('Readers over time, pages read and where readers stop', 'Starter and Pro')}
+      </section>` : `${upsell('Readers over time and pages read', 'Starter')}${upsell('View counts, readers on each page, where they stop and link clicks', 'Pro')}`}
     ${pub && data ? (data.full ? `
       <section class="dash__section" aria-labelledby="h-pages">
         <h2 id="h-pages">Readers on each page</h2>
@@ -346,19 +347,20 @@ export async function stats(main, pubId = null) {
         <h2 id="h-stops">Where readers stop</h2>
         <p class="meta">The furthest page each reader reached.</p>
         ${barChart(Array.from({ length: pub.pages || 0 }, (_, i) => ({ label: String(i + 1), tip: `Stopped at page ${i + 1}`, value: Number((data.stops || []).find((r) => r.page === i + 1)?.readers || 0) })), { title: 'Where readers stop', axisLabel: 'Page' })}
-      </section>${clicks ? linkClicks(clicks, data, !team || team.role !== 'viewer') : ''}` : upsell('Readers on each page, where readers stop and link clicks', 'Pro')) : ''}
-    ${!pub ? `
+      </section>${clicks ? linkClicks(clicks, data, !team || team.role !== 'viewer') : ''}` : upsell('View counts, readers on each page, where they stop and link clicks', 'Pro')) : ''}
+    ${!pub && data && !pro ? upsell('View counts, all-time figures and link clicks', 'Pro') : ''}
+    ${!pub && (data || !pubs.length) ? `
       <section class="dash__section" aria-labelledby="h-pubs">
         <h2 id="h-pubs">By publication</h2>
         ${pubs.length ? `<div class="cmp-scroll"><table class="dash-table">
-          <thead><tr><th scope="col">Publication</th><th scope="col">Views, all time</th>${data ? '<th scope="col">Readers</th><th scope="col">Pages per reader</th>' : ''}</tr></thead>
+          <thead><tr><th scope="col">Publication</th>${pro ? '<th scope="col">Views, all time</th>' : ''}${data ? '<th scope="col">Readers</th><th scope="col">Pages per reader</th>' : ''}</tr></thead>
           <tbody>${[...pubs].sort((x, y) => {
             const rx = data ? Number((data.by_pub || []).find((r) => r.id === x.id)?.readers || 0) : 0;
             const ry = data ? Number((data.by_pub || []).find((r) => r.id === y.id)?.readers || 0) : 0;
-            return ry - rx || (Number(y.views) || 0) - (Number(x.views) || 0);
+            return ry - rx || (pro ? (Number(y.views) || 0) - (Number(x.views) || 0) : 0);
           }).map((p) => {
             const r = data ? (data.by_pub || []).find((x) => x.id === p.id) : null;
-            return `<tr><th scope="row"><a href="#/dashboard/stats/${esc(p.id)}">${esc(titleOf.get(p.id)?.title || 'Untitled')}</a></th><td>${fmt(p.views)}</td>${data ? `<td>${fmt(r?.readers)}</td><td>${r?.avg_pages ?? '-'}</td>` : ''}</tr>`;
+            return `<tr><th scope="row"><a href="#/dashboard/stats/${esc(p.id)}">${esc(titleOf.get(p.id)?.title || 'Untitled')}</a></th>${pro ? `<td>${fmt(p.views)}</td>` : ''}${data ? `<td>${fmt(r?.readers)}</td><td>${r?.avg_pages ?? '-'}</td>` : ''}</tr>`;
           }).join('')}</tbody></table></div>` : '<p class="notice">Nothing published yet. <a href="#/upload">Publish your first one</a>.</p>'}
       </section>` : ''}
     ${data ? `<p class="meta dash__foot">Counted from ${esc(formatDate(data.since))}. Days follow UTC.</p>` : ''}`;
@@ -366,7 +368,7 @@ export async function stats(main, pubId = null) {
   host.addEventListener('click', (e) => {
     if (e.target.closest('[data-csv]') && data) {
       const slug = (pub ? pub.title : team ? `team-${team.handle}` : 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'all';
-      downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range, clicks })));
+      downloadCsv(`pagewright-stats-${slug}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(statsRows({ pub, pubs, data, range, clicks, pro })));
       return;
     }
     const b = e.target.closest('[data-range]');
@@ -583,9 +585,11 @@ export async function plan(main, justPaid = false) {
   const st = await c.billingStatus().catch(() => null);
   const rows = [
     ['Largest file', `${fileLimitMb(id)} MB`],
+    ['Your own video files', id === 'free' ? 'Not included' : 'Included'],
     ['Unlisted publications', id === 'free' ? 'Not included' : 'Included'],
     ['Private publications', ['pro', 'team'].includes(id) ? 'Included' : 'Not included'],
-    ['Statistics', { free: 'Total views', starter: 'Last 30 days', pro: 'All time, every page', team: 'All time, every page' }[id]],
+    ['Statistics', { free: 'Not included', starter: 'Last 30 days', pro: 'All time, every page', team: 'All time, every page' }[id]],
+    ['View counts, GIF maker and selling', ['pro', 'team'].includes(id) ? 'Included' : 'Not included'],
     ['Collections', id === 'free' ? 'Up to 3' : 'Unlimited'],
     ['Clickable links on pages', id === 'free' ? 'Not included' : 'Included'],
   ];
@@ -597,7 +601,7 @@ export async function plan(main, justPaid = false) {
   else if (subscribed && st.cancel_at_period_end && st.current_period_end) line = `Cancelled. Your plan stays on until ${formatDate(st.current_period_end)}, then your account moves back to Free.`;
   else if (subscribed && st.current_period_end) line = `Renews on ${formatDate(st.current_period_end)}, billed every ${every}. Cancel any time under Manage billing. If you switch plans, the unused time on your old plan is credited to your account.`;
   else if (paid) line = 'This plan was set up for your account by Pagewright. Questions? Email reupd.business@gmail.com.';
-  else line = 'Publish and share as much as you like. Upgrade for unlisted and private publications, statistics and bigger files.';
+  else line = 'Publish and share as much as you like. Upgrade for video, unlisted and private publications, statistics and selling.';
   const noBilling = st === null;
   // A Team paid by card: how many members it pays for (needs 0018; st.seats is missing before that).
   const teamSub = id === 'team' && subscribed && st.sub_plan === 'team' && Number.isInteger(st.seats);
@@ -1042,7 +1046,12 @@ export async function sales(main) {
     c.listMySales().catch(() => []),
   ]);
   const ready = !!status.charges_enabled;
-  const sellable = pubs.filter((p) => p.status === 'published' && p.kind !== 'video');
+  // Selling comes with Pro and Team. After a move to a smaller plan, books already for sale keep
+  // selling and can be made free, but prices cannot be set or changed (0022).
+  const pro = hasPro(user);
+  const sellable = pubs.filter((p) => p.status === 'published' && p.kind !== 'video' && (pro || p.price != null));
+  const sold = pro || sellable.length > 0 || rows?.length > 0;
+  const off = (p) => (!pro || !ready || p.visibility !== 'public' ? 'disabled' : '');
   const paid = (rows || []).filter((r) => r.status === 'paid');
   const totals = sumBy(paid);
 
@@ -1054,35 +1063,36 @@ export async function sales(main) {
       : !ready
         ? `<p>Stripe needs a few more details before you can take payments.</p>
            <button class="btn btn--primary" type="button" data-onboard>Finish setting up Stripe</button>`
-        : `<p><span class="sale-ok">Ready to sell.</span> You keep about 92% of each sale, minus 30¢. Payouts go to your Stripe account on Stripe's schedule.</p>
+        : `<p><span class="sale-ok">${pro ? 'Ready to sell.' : 'Stripe is connected.'}</span> You keep about 92% of each sale, minus 30¢. Payouts go to your Stripe account on Stripe's schedule.</p>
            <button class="btn" type="button" data-stripe>Open Stripe dashboard</button>`;
 
   host.innerHTML = `
     <div class="dash__head"><h1>Sales</h1>
       <p>Sell publications with a free preview. Readers buy once and read on any device.</p></div>
     ${status.test ? '<p class="sale-test"><strong>Test mode.</strong> No real money moves. Pay with card 4242 4242 4242 4242, any future date and any CVC.</p>' : ''}
-    <section class="dash__section sale-account" aria-labelledby="h-acct"><h2 id="h-acct">Payouts</h2>${account}</section>
-    <dl class="tiles">
+    ${pro ? '' : `<div class="upsell"><p><strong>Selling publications</strong> comes with Pro.${sellable.length ? ' Your books already for sale keep selling.' : ' Set a price, choose the free preview pages and get paid through your own Stripe account.'}</p><a class="btn btn--small" href="#/pricing">Compare plans</a></div>`}
+    ${pro || status.connected ? `<section class="dash__section sale-account" aria-labelledby="h-acct"><h2 id="h-acct">Payouts</h2>${account}</section>` : ''}
+    ${sold ? `<dl class="tiles">
       <div class="tile"><dt>Sales</dt><dd>${paid.length}</dd></div>
       <div class="tile"><dt>Earned after fees</dt><dd>${totals.length ? totals.map(([cur, v]) => esc(formatPrice(v, cur))).join(' + ') : formatPrice(0)}</dd></div>
     </dl>
     <section class="dash__section" aria-labelledby="h-prices"><h2 id="h-prices">Prices</h2>
-      ${!ready ? '<p class="meta">Connect Stripe above to set prices.</p>' : ''}
+      ${!ready && pro ? '<p class="meta">Connect Stripe above to set prices.</p>' : ''}
       ${sellable.length ? `<ul class="prices">${sellable.map((p) => `
         <li class="price-row" data-id="${esc(p.id)}">
           <div class="price-row__pub">${coverHtml(p)}<div><strong>${esc(p.title)}</strong>
             <span class="meta">${p.pages || 0} ${p.pages === 1 ? 'page' : 'pages'}${p.visibility !== 'public' ? `, ${p.visibility === 'password' ? 'password-protected' : esc(p.visibility)}: make it public to sell` : ''}</span>
             <span class="meta">${p.price != null ? `For sale at ${esc(formatPrice(p.price, p.currency))}` : 'Free'}</span></div></div>
           <form class="price-row__form" data-price-form>
-            <label><span>Price</span><input name="price" autocomplete="off" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
-            <label><span>Currency</span><select name="currency" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>${CURRENCIES.map(([v, n]) => `<option value="${v}"${v === p.currency ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-            <label><span>Free pages</span><input name="preview" autocomplete="off" type="number" min="0" max="50" value="${p.previewPages}" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}></label>
+            <label><span>Price</span><input name="price" autocomplete="off" type="number" min="1" max="500" step="0.01" inputmode="decimal" value="${p.price != null ? (p.price / 100).toFixed(2) : ''}" placeholder="Free" ${off(p)}></label>
+            <label><span>Currency</span><select name="currency" ${off(p)}>${CURRENCIES.map(([v, n]) => `<option value="${v}"${v === p.currency ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+            <label><span>Free pages</span><input name="preview" autocomplete="off" type="number" min="0" max="50" value="${p.previewPages}" ${off(p)}></label>
             <div class="price-row__btns">
-              <button class="btn btn--small btn--primary" type="submit" ${!ready || p.visibility !== 'public' ? 'disabled' : ''}>Save</button>
+              <button class="btn btn--small btn--primary" type="submit" ${off(p)}>Save</button>
               ${p.price != null ? '<button class="btn btn--small" type="button" data-free>Make free</button>' : ''}
             </div>
           </form>
-        </li>`).join('')}</ul>` : '<p class="meta">Publish something first. Videos cannot be sold.</p>'}
+        </li>`).join('')}</ul>` : `<p class="meta">${pro ? 'Publish something first. Videos cannot be sold.' : 'Nothing is for sale now.'}</p>`}
     </section>
     <section class="dash__section" aria-labelledby="h-sales"><h2 id="h-sales">Recent sales</h2>
       ${rows?.length ? `<div class="cmp-scroll"><table class="dash-table">
@@ -1090,7 +1100,7 @@ export async function sales(main) {
         <tbody>${rows.map((r) => `<tr><td>${esc(formatDate(r.date))}</td><td><a href="#/doc/${esc(r.pubId)}">${esc(r.title)}</a></td>
           <td>${esc(formatPrice(r.amount, r.currency))}</td><td>${esc(formatPrice(r.fee, r.currency))}</td><td>${r.status === 'paid' ? 'Paid' : 'Refunded'}</td></tr>`).join('')}</tbody>
       </table></div>` : '<p class="meta">No sales yet.</p>'}
-    </section>`;
+    </section>` : ''}`;
 
   const busy = (btn, on, label) => { btn.disabled = on; if (label) btn.textContent = label; };
   $('[data-onboard]', host)?.addEventListener('click', async (e) => {
@@ -1125,7 +1135,7 @@ export async function sales(main) {
       save(row, { price: cents, currency: form.currency.value, previewPages: preview }, e.submitter || $('[type=submit]', form));
     });
     $('[data-free]', form)?.addEventListener('click', (e) => {
-      if (!window.confirm('Make this publication free to read for everyone?')) return;
+      if (!window.confirm(`Make this publication free to read for everyone?${pro ? '' : ' You will need Pro to sell it again.'}`)) return;
       save(row, { price: null, currency: form.currency.value, previewPages: Number(form.preview.value) || 3 }, e.currentTarget);
     });
   });

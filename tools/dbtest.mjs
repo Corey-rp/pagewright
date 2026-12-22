@@ -1,4 +1,4 @@
-// Runs supabase/migrations/0001..0021 on a real Postgres (PGlite, in memory) with a minimal stand-in
+// Runs supabase/migrations/0001..0022 on a real Postgres (PGlite, in memory) with a minimal stand-in
 // for what Supabase provides, then plays scenarios as different users to check Row Level Security,
 // the team functions and storage policies. Nothing here touches a real project.
 //
@@ -571,6 +571,7 @@ async function main() {
     const id = uuid(400);
     const seen = async (u) => (await rows(u, 'select body from pagewright.page_texts where publication_id = $1 order by path', [id])).map((r) => r.body);
     await root_('alter table pagewright.publications disable trigger publications_sale_check');
+    await root_('alter table pagewright.publications disable trigger publications_paid_plan');
     await root_('update pagewright.publications set price_cents = 500, preview_pages = 1 where id = $1', [id]);
     eq(await seen(null), ['words 1'], 'visitor');
     eq(await seen('plain'), ['words 1'], 'signed in, not bought');
@@ -582,6 +583,7 @@ async function main() {
     await root_('delete from pagewright.purchases where publication_id = $1', [id]);
     await root_('update pagewright.publications set price_cents = null where id = $1', [id]);
     await root_('alter table pagewright.publications enable trigger publications_sale_check');
+    await root_('alter table pagewright.publications enable trigger publications_paid_plan');
   });
 
   await test('page text survives a reorder and goes with its page and its book', async () => {
@@ -843,6 +845,48 @@ async function main() {
     await denied('lockV', ask, [L.pub], /not yours/);
     await root_('delete from pagewright.publications where id = any($1)', [[L.pub, L.team, L.lock]]);
     eq((await root_('select count(*)::int as c from pagewright.link_clicks')).rows[0].c, 0);
+  });
+
+  await test('paid features: a new price needs Pro; books already for sale keep selling and can go free', async () => {
+    const id = uuid(900);
+    const plan = (p) => root_('update pagewright.profiles set plan = $2 where id = $1', [U.lockO.id, p]);
+    await plan('pro');
+    await root_("insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, 'book', 'Priced', 2, 'published')", [id, U.lockO.id]);
+    const price = (c, cur = 'usd') => as('lockO', 'update pagewright.publications set price_cents = $2, currency = $3 where id = $1', [id, c, cur]);
+    for (const p of ['free', 'starter']) { await plan(p); await denied('lockO', 'update pagewright.publications set price_cents = 500 where id = $1', [id], /comes with the Pro plan/); }
+    await plan('pro');
+    await denied('lockO', 'update pagewright.publications set price_cents = 500 where id = $1', [id], /Connect Stripe/); // the plan is fine, Stripe is next
+    await root_("insert into pagewright.seller_accounts (owner, stripe_account_id, charges_enabled, livemode) values ($1, 'acct_t', true, pagewright.sales_live())", [U.lockO.id]);
+    await price(500);
+    await plan('free');
+    await denied('lockO', 'update pagewright.publications set price_cents = 900 where id = $1', [id], /comes with the Pro plan/);
+    await denied('lockO', "update pagewright.publications set currency = 'eur' where id = $1", [id], /comes with the Pro plan/);
+    await as('lockO', "update pagewright.publications set title = 'Still for sale' where id = $1", [id]);
+    eq((await root_('select price_cents from pagewright.publications where id = $1', [id])).rows[0].price_cents, 500);
+    await price(null);
+    await denied('lockO', 'update pagewright.publications set price_cents = 500 where id = $1', [id], /comes with the Pro plan/);
+  });
+
+  await test('paid features: new video needs Starter; a video already in a book survives an edit', async () => {
+    const id = uuid(901);
+    const plan = (p) => root_('update pagewright.profiles set plan = $2 where id = $1', [U.lockO.id, p]);
+    const pub = "insert into pagewright.publications (id, owner, kind, title, page_count, status) values ($1, $2, $3, 't', 1, 'draft')";
+    const page = 'insert into pagewright.pages (publication_id, idx, type, path) values ($1, $2, $3, $4)';
+    await plan('free');
+    await denied('lockO', pub, [uuid(902), U.lockO.id, 'video'], /Starter plan/);
+    await as('lockO', pub, [id, U.lockO.id, 'book']);
+    await denied('lockO', page, [id, 0, 'video', 'a.mp4'], /Starter plan/);
+    await denied('lockO', "update pagewright.publications set kind = 'video' where id = $1", [id], /Starter plan/);
+    await as('lockO', page, [id, 0, 'image', 'a.webp']);
+    await denied('lockO', "update pagewright.pages set type = 'video' where publication_id = $1", [id], /Starter plan/);
+    await plan('starter');
+    await as('lockO', page, [id, 1, 'video', 'a.mp4']);
+    await as('lockO', pub, [uuid(902), U.lockO.id, 'video']);
+    await plan('free');
+    await as('lockO', page, [id, 5, 'video', 'a.mp4']);
+    await denied('lockO', page, [id, 6, 'video', 'b.mp4'], /Starter plan/);
+    await denied('lockO', "update pagewright.pages set path = 'b.mp4' where publication_id = $1 and type = 'video'", [id], /Starter plan/);
+    await as('lockO', "update pagewright.publications set status = 'published' where id = any($1)", [[id, uuid(902)]]);
   });
 }
 
